@@ -1229,13 +1229,10 @@ var CY_PUSH = (function(){
     if (typeof CY_SYNC !== "undefined" && CY_SYNC.statusInfo) return CY_SYNC.statusInfo().room || "our5y";
     return "our5y";
   }
-  function role(){
-    return (typeof me !== "undefined" && (me === "p1" || me === "p2")) ? me : "";
-  }
-  function nick(){
-    try { if (typeof nameOf === "function" && role()) return nameOf(role()); } catch(e){}
-    return "친구";
-  }
+  /* 역할(p1/p2)은 앱이 넘겨 줘요. (앱 코드가 감싸여 있어 바깥에서 me 를 못 봐요) */
+  var curRole = "";
+  function setRole(w){ curRole = (w === "p1" || w === "p2") ? w : ""; return curRole; }
+  function role(w){ return (w === "p1" || w === "p2") ? w : curRole; }
   function headers(extra){
     var h = { "apikey": cfg().key, "Authorization": "Bearer " + cfg().key, "Content-Type": "application/json" };
     if (extra) for (var k in extra) if (Object.prototype.hasOwnProperty.call(extra, k)) h[k] = extra[k];
@@ -1302,13 +1299,13 @@ var CY_PUSH = (function(){
     }).catch(function(){ return null; });
   }
 
-  function saveRow(sub, endpoint){
+  function saveRow(sub, who){
     var c = cfg();
     var row = {
       id: deviceId(),
       room: room(),
-      role: role() || "p1",
-      endpoint: endpoint || sub.endpoint,
+      role: role(who) || "p1",
+      endpoint: sub.endpoint,
       p256dh: b64u(sub.getKey("p256dh")),
       auth: b64u(sub.getKey("auth")),
       updated_at: new Date().toISOString()
@@ -1329,11 +1326,12 @@ var CY_PUSH = (function(){
   }
 
   /* 알림 켜기 */
-  function enable(){
+  function enable(who){
+    setRole(who);
     if (!enabled()) return Promise.resolve({ ok: false, reason: "no-sync" });
     if (!supported()) return Promise.resolve({ ok: false, reason: "unsupported" });
     if (isIOS() && !isStandalone()) return Promise.resolve({ ok: false, reason: "ios-tab" });
-    if (!role()) return Promise.resolve({ ok: false, reason: "no-role" });
+    if (!role(who)) return Promise.resolve({ ok: false, reason: "no-role" });
 
     var ask = (Notification.permission === "granted")
       ? Promise.resolve("granted")
@@ -1350,12 +1348,12 @@ var CY_PUSH = (function(){
           });
         });
       }).then(function(sub){
-        return saveRow(sub).then(function(ok){
+        return saveRow(sub, who).then(function(ok){
           return ok ? { ok: true } : { ok: false, reason: "save" };
         });
       });
     }).catch(function(e){
-      var msg = String((e && e.name) || (e && e.message) || e);
+      var msg = String((e && (e.name ? e.name + ": " : "") + (e.message || "")) || e);
       if (/NotAllowed|denied/i.test(msg)) return { ok: false, reason: "denied" };
       if (/push service|AbortError|registration failed/i.test(msg)) return { ok: false, reason: "push-service" };
       return { ok: false, reason: "error", detail: msg };
@@ -1409,33 +1407,43 @@ var CY_PUSH = (function(){
     });
   }
 
-  function notifyShare(){
-    if (!role()) return Promise.resolve(null);
-    return later(1000, function(){ return send({ type: "share", excludeRole: role(), url: appUrl() }); });
+  function notifyShare(who){
+    var w = setRole(who);
+    if (!w) return Promise.resolve(null);
+    return later(1000, function(){ return send({ type: "share", excludeRole: w, url: appUrl() }); });
   }
-  function notifyComment(text){
-    if (!role()) return Promise.resolve(null);
+  function notifyComment(text, who, nick){
+    var w = setRole(who);
+    if (!w) return Promise.resolve(null);
     var t = String(text || "").replace(/\s+/g, " ").trim().slice(0, 60);
     if (!t) return Promise.resolve(null);
-    return later(1000, function(){ return send({ type: "comment", excludeRole: role(), nick: nick(), text: t, url: appUrl() }); });
+    var n = String(nick || "").replace(/\s+/g, " ").trim().slice(0, 20) || "친구";
+    return later(1000, function(){ return send({ type: "comment", excludeRole: w, nick: n, text: t, url: appUrl() }); });
   }
 
   /* 앱을 열 때: 서비스 워커 등록 + 구독 정보 최신으로 올려 두기 */
-  function start(){
+  function start(who){
+    if (who) setRole(who);
     if (!supported() || !enabled()) return;
-    var reg = ready().catch(function(){ return null; });
-    reg.then(function(){
-      if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
-      if (!role()) return;
-      currentSub().then(function(sub){
-        if (sub) return saveRow(sub);
-        return null;
-      }).catch(function(){});
-    });
+    ready().then(function(){
+      return refresh(who);
+    }).catch(function(){});
+  }
+  /* 지금 구독을 (방·역할) 기준으로 다시 올려요. */
+  function refresh(who){
+    if (!supported() || !enabled()) return Promise.resolve(false);
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return Promise.resolve(false);
+    if (!role(who)) return Promise.resolve(false);
+    return currentSub().then(function(sub){
+      if (!sub) return false;
+      return saveRow(sub, who);
+    }).catch(function(){ return false; });
   }
 
   return {
     supported: supported,
+    refresh: refresh,
+    setRole: setRole,
     isIOS: isIOS,
     isStandalone: isStandalone,
     status: status,
@@ -2586,7 +2594,7 @@ function renderDay(editYear){
       shBtn.addEventListener("click", function(){
         var on = !isShared(me, yy, m, d);
         setShared(me, yy, m, d, on);
-        if (on && typeof CY_PUSH !== "undefined"){ try { CY_PUSH.notifyShare(); } catch(e){} }
+        if (on && typeof CY_PUSH !== "undefined"){ try { CY_PUSH.notifyShare(me); } catch(e){} }
         toast(on ? "친구에게 공유했어요" : "공유를 취소했어요");
         renderDay();
       });
@@ -2941,7 +2949,7 @@ function openEditor(card, yy, m, d, existing){
     var wasShared = isShared(me, yy, m, d);
     var ok = putEntry(me, yy, m, d, obj);
     setShared(me, yy, m, d, shareOn);
-    if (ok && shareOn && !wasShared && typeof CY_PUSH !== "undefined"){ try { CY_PUSH.notifyShare(); } catch(e){} }
+    if (ok && shareOn && !wasShared && typeof CY_PUSH !== "undefined"){ try { CY_PUSH.notifyShare(me); } catch(e){} }
     if (ok) toast("저장했어요");
     renderDay();
   });
@@ -3128,7 +3136,7 @@ function renderShared(){
       if (!Array.isArray(arr)) arr = [];
       arr.push({w: me, t: v.slice(0,120), at: Date.now()});
       lsSet(cmtKey(it.w,it.y,it.m,it.d), JSON.stringify(arr.slice(-30)));
-      if (typeof CY_PUSH !== "undefined"){ try { CY_PUSH.notifyComment(v); } catch(e){} }
+      if (typeof CY_PUSH !== "undefined"){ try { CY_PUSH.notifyComment(v, me, nameOf(me)); } catch(e){} }
       renderShared();
     }
     send.addEventListener("click", submit);
@@ -3753,6 +3761,7 @@ function openMenu(){
     if (pOn){
       pDesc.textContent = "켜짐 · 밤 10시 알림, 공유 일기, 댓글 소식을 받아요";
       pBtn.textContent = "끄기";
+      if (typeof CY_PUSH !== "undefined" && CY_PUSH.refresh){ try { CY_PUSH.refresh(me); } catch(e){} }
     } else if (pCant){
       pDesc.textContent = "이 브라우저에서는 알림을 쓸 수 없어요";
       pBtn.textContent = "안내";
@@ -3773,7 +3782,7 @@ function openMenu(){
       }
       if (pCant){ toast("아이폰은 '홈 화면에 추가'로 열어야 알림을 받을 수 있어요"); return; }
       pBtn.disabled = true;
-      CY_PUSH.enable().then(function(r){
+      CY_PUSH.enable(me).then(function(r){
         if (r && r.ok){ paintPush("on"); toast("알림을 켰어요"); return; }
         paintPush("off");
         var why = (r && r.reason) || "";
@@ -3997,7 +4006,7 @@ function boot(){
     setInterval(function(){ if (_syncPend) syncRefresh(); }, 1500);
   }
   /* 알림: 서비스 워커를 등록하고, 이미 켜 둔 구독 정보를 최신으로 올려요. */
-  if (typeof CY_PUSH !== "undefined"){ try { CY_PUSH.start(); } catch(e){} }
+  if (typeof CY_PUSH !== "undefined"){ try { CY_PUSH.start(me); } catch(e){} }
 }
 boot();
 

@@ -406,7 +406,8 @@ h1,h2,h3,p{margin:0}
 
 /* ============ day view ============ */
 .daynav{display:grid;grid-template-columns:44px 1fr 44px;align-items:center;gap:6px;margin-bottom:8px}
-.dnav{height:42px;border-radius:12px;border:1px solid var(--line);background:var(--paper);box-shadow:var(--shadow);display:grid;place-items:center;font-size:18px;line-height:1;color:var(--ink);padding-bottom:2px}
+.dnav{height:46px;border-radius:12px;border:1px solid var(--line);background:var(--paper);box-shadow:var(--shadow);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-size:15px;line-height:1;color:var(--ink)}
+.dnav em{font-style:normal;font-size:8.5px;color:var(--ink2);letter-spacing:-.2px;font-weight:600}
 .dnav:active{transform:translateY(1px)}
 .dnav:disabled{opacity:.3;box-shadow:none}
 .dnavlab{text-align:center;font-family:Galmuri11,Pretendard,sans-serif;font-size:14.5px;letter-spacing:.2px;color:var(--ink);line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -806,9 +807,9 @@ h1,h2,h3,p{margin:0}
 
         <div id="dayWrap" hidden>
           <div class="daynav">
-            <button class="dnav" id="btnPrevDay" aria-label="이전 날">‹</button>
+            <button class="dnav" id="btnPrevDay" aria-label="이전 날"><span>‹</span><em>이전 날</em></button>
             <div class="dnavlab" id="dayLabel">2026.12.12 (토)</div>
-            <button class="dnav" id="btnNextDay" aria-label="다음 날">›</button>
+            <button class="dnav" id="btnNextDay" aria-label="다음 날"><span>›</span><em>다음 날</em></button>
           </div>
           <div class="dnavchips">
             <button class="chipbtn" id="btnCalBack">📅 달력으로</button>

@@ -17,7 +17,12 @@ self.addEventListener("push", function(event){
     if (p && typeof p === "object"){
       if (p.title) data.title = String(p.title).slice(0, 80);
       if (p.body) data.body = String(p.body).slice(0, 160);
-      if (p.url) data.url = String(p.url).slice(0, 500);
+      // 앱 주소 안으로만 열린다 (다른 곳으로 보내는 링크는 무시)
+      if (p.url){
+        var u = String(p.url).slice(0, 500);
+        var scope = self.registration && self.registration.scope;
+        if (!scope || u.indexOf(scope) === 0) data.url = u;
+      }
       if (p.tag) data.tag = String(p.tag).slice(0, 40);
     } else if (event.data){
       var t = event.data.text();

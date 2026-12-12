@@ -405,9 +405,10 @@ h1,h2,h3,p{margin:0}
 .lempty .wbtn{margin-top:11px;font-size:11.5px;color:var(--orange-d);border:1px solid color-mix(in srgb,var(--orange) 40%,transparent);background:var(--orange-bg);border-radius:999px;padding:6px 14px;font-weight:700}
 
 /* ============ day view ============ */
-.daynav{display:grid;grid-template-columns:44px 1fr 44px;align-items:center;gap:6px;margin-bottom:8px}
-.dnav{height:46px;border-radius:12px;border:1px solid var(--line);background:var(--paper);box-shadow:var(--shadow);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-size:15px;line-height:1;color:var(--ink)}
-.dnav em{font-style:normal;font-size:8.5px;color:var(--ink2);letter-spacing:-.2px;font-weight:600}
+.daynav{display:grid;grid-template-columns:54px minmax(0,1fr) 54px;align-items:center;gap:6px;margin-bottom:8px}
+.dnav{height:50px;border-radius:12px;border:1px solid var(--line);background:var(--paper);box-shadow:var(--shadow);display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--ink)}
+.dnav span{display:block;line-height:1;font-size:16px;height:16px}
+.dnav em{display:block;line-height:1;font-style:normal;font-size:9px;color:var(--ink2);letter-spacing:-.2px;font-weight:600;margin-top:3px}
 .dnav:active{transform:translateY(1px)}
 .dnav:disabled{opacity:.3;box-shadow:none}
 .dnavlab{text-align:center;font-family:Galmuri11,Pretendard,sans-serif;font-size:14.5px;letter-spacing:.2px;color:var(--ink);line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

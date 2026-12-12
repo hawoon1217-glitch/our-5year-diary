@@ -1200,6 +1200,255 @@ var CY_SYNC = (function(){
 })();
 </script>
 <script>
+/* ============================================================
+   CY_PUSH — 웹 푸시 알림 (밤 10시 리마인드 · 공유 일기 · 댓글)
+   ------------------------------------------------------------
+   · 알림 구독 정보를 Supabase push_subscriptions 표에 올려요.
+     (방 코드 + 역할별로 한 줄, 기기마다 다른 id)
+   · 공유/댓글을 남기면 Edge Function(send-push)에 알려서
+     상대 기기로 알림을 보내요. (내 기기는 빼고)
+   · 아이폰은 '홈 화면에 추가'로 연 앱에서만 알림을 받을 수 있어요.
+   ============================================================ */
+var CY_PUSH = (function(){
+  "use strict";
+
+  var VAPID_PUBLIC_KEY = "BNFrdW68NH-dlp6M-R0xatC1yCMmLs1Plp6ah5hjNrsnQJjoTM69e_jY-ySpCCpMK8x5TppvoYhbkm2dUruKxcA";
+  var TABLE = "/rest/v1/push_subscriptions";
+  var FN = "/functions/v1/send-push";
+  var ID_KEY = "cy_push_id";
+
+  function cfg(){
+    var c = (typeof CONFIG !== "undefined" && CONFIG) ? CONFIG : {};
+    return {
+      url: String(c.supabaseUrl || "").replace(/\/+$/, ""),
+      key: String(c.supabaseAnonKey || "").trim()
+    };
+  }
+  function enabled(){ var c = cfg(); return !!(c.url && c.key); }
+  function room(){
+    if (typeof CY_SYNC !== "undefined" && CY_SYNC.statusInfo) return CY_SYNC.statusInfo().room || "our5y";
+    return "our5y";
+  }
+  function role(){
+    return (typeof me !== "undefined" && (me === "p1" || me === "p2")) ? me : "";
+  }
+  function nick(){
+    try { if (typeof nameOf === "function" && role()) return nameOf(role()); } catch(e){}
+    return "친구";
+  }
+  function headers(extra){
+    var h = { "apikey": cfg().key, "Authorization": "Bearer " + cfg().key, "Content-Type": "application/json" };
+    if (extra) for (var k in extra) if (Object.prototype.hasOwnProperty.call(extra, k)) h[k] = extra[k];
+    return h;
+  }
+
+  function isIOS(){
+    var ua = navigator.userAgent || "";
+    if (/iPad|iPhone|iPod/.test(ua)) return true;
+    return navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
+  }
+  function isStandalone(){
+    try {
+      if (navigator.standalone === true) return true;
+      if (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) return true;
+      if (window.matchMedia && window.matchMedia("(display-mode: fullscreen)").matches) return true;
+    } catch(e){}
+    return false;
+  }
+  function supported(){
+    return ("serviceWorker" in navigator) && ("PushManager" in window) && ("Notification" in window);
+  }
+
+  function deviceId(){
+    var v = "";
+    try { v = localStorage.getItem(ID_KEY) || ""; } catch(e){}
+    if (!/^[A-Za-z0-9_-]{8,40}$/.test(v)){
+      var r = "";
+      try {
+        var a = new Uint8Array(9);
+        (window.crypto || window.msCrypto).getRandomValues(a);
+        for (var i=0;i<a.length;i++) r += ("0" + a[i].toString(36)).slice(-2);
+      } catch(e){ r = String(Date.now()) + Math.floor(Math.random()*1e6); }
+      v = "d" + String(r).replace(/[^A-Za-z0-9]/g, "").slice(0, 24);
+      try { localStorage.setItem(ID_KEY, v); } catch(e){}
+    }
+    return v;
+  }
+
+  function b64u(buf){
+    var b = new Uint8Array(buf || new ArrayBuffer(0)), s = "";
+    for (var i=0;i<b.length;i++) s += String.fromCharCode(b[i]);
+    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function u8(b64){
+    var s = String(b64 || "").replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4) s += "=";
+    var raw = atob(s), a = new Uint8Array(raw.length);
+    for (var i=0;i<raw.length;i++) a[i] = raw.charCodeAt(i);
+    return a;
+  }
+
+  function ready(){
+    if (!("serviceWorker" in navigator)) return Promise.reject(new Error("no-sw"));
+    return navigator.serviceWorker.register("sw.js").then(function(reg){
+      return navigator.serviceWorker.ready.then(function(){ return reg; });
+    });
+  }
+
+  function currentSub(){
+    if (!supported()) return Promise.resolve(null);
+    return ready().then(function(reg){
+      return reg.pushManager.getSubscription().then(function(s){ return s || null; });
+    }).catch(function(){ return null; });
+  }
+
+  function saveRow(sub, endpoint){
+    var c = cfg();
+    var row = {
+      id: deviceId(),
+      room: room(),
+      role: role() || "p1",
+      endpoint: endpoint || sub.endpoint,
+      p256dh: b64u(sub.getKey("p256dh")),
+      auth: b64u(sub.getKey("auth")),
+      updated_at: new Date().toISOString()
+    };
+    return fetch(c.url + TABLE + "?on_conflict=id", {
+      method: "POST",
+      headers: headers({ "Prefer": "resolution=merge-duplicates,return=minimal" }),
+      body: JSON.stringify([row]),
+      cache: "no-store"
+    }).then(function(r){ return r.ok; }).catch(function(){ return false; });
+  }
+
+  /* 구독 상태: "on" | "off" | "unsupported" */
+  function status(){
+    if (!supported()) return Promise.resolve("unsupported");
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return Promise.resolve("off");
+    return currentSub().then(function(s){ return s ? "on" : "off"; });
+  }
+
+  /* 알림 켜기 */
+  function enable(){
+    if (!enabled()) return Promise.resolve({ ok: false, reason: "no-sync" });
+    if (!supported()) return Promise.resolve({ ok: false, reason: "unsupported" });
+    if (isIOS() && !isStandalone()) return Promise.resolve({ ok: false, reason: "ios-tab" });
+    if (!role()) return Promise.resolve({ ok: false, reason: "no-role" });
+
+    var ask = (Notification.permission === "granted")
+      ? Promise.resolve("granted")
+      : Notification.requestPermission();
+
+    return ask.then(function(perm){
+      if (perm !== "granted") return { ok: false, reason: "denied" };
+      return ready().then(function(reg){
+        return reg.pushManager.getSubscription().then(function(old){
+          if (old) return old;
+          return reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: u8(VAPID_PUBLIC_KEY)
+          });
+        });
+      }).then(function(sub){
+        return saveRow(sub).then(function(ok){
+          return ok ? { ok: true } : { ok: false, reason: "save" };
+        });
+      });
+    }).catch(function(e){
+      var msg = String((e && e.name) || (e && e.message) || e);
+      if (/NotAllowed|denied/i.test(msg)) return { ok: false, reason: "denied" };
+      if (/push service|AbortError|registration failed/i.test(msg)) return { ok: false, reason: "push-service" };
+      return { ok: false, reason: "error", detail: msg };
+    });
+  }
+
+  /* 알림 끄기 */
+  function disable(){
+    return currentSub().then(function(sub){
+      var done = sub ? sub.unsubscribe().catch(function(){ return false; }) : Promise.resolve(true);
+      return done.then(function(){
+        var c = cfg();
+        return fetch(c.url + TABLE + "?id=eq." + encodeURIComponent(deviceId()), {
+          method: "DELETE", headers: headers(), cache: "no-store"
+        }).catch(function(){});
+      }).then(function(){ return true; });
+    }).catch(function(){ return false; });
+  }
+
+  /* 상대 기기로 알림 보내기 (fire-and-forget) */
+  function send(payload){
+    if (!enabled()) return Promise.resolve(null);
+    var c = cfg();
+    var body = {
+      room: room(),
+      type: payload.type,
+      excludeRole: payload.excludeRole || "",
+      targetRole: payload.targetRole || "",
+      nick: payload.nick || "",
+      text: payload.text || "",
+      url: payload.url || ""
+    };
+    return fetch(c.url + FN, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify(body),
+      cache: "no-store",
+      keepalive: true
+    }).then(function(r){ return r.ok; }).catch(function(){ return false; });
+  }
+
+  function appUrl(){
+    try { if (typeof CY_SYNC !== "undefined" && CY_SYNC.shareUrl) return CY_SYNC.shareUrl(); } catch(e){}
+    return location.origin + location.pathname + "?room=" + encodeURIComponent(room());
+  }
+
+  /* 저장소에 방금 쓴 내용이 올라간 뒤에 알리도록 잠깐 기다려요. */
+  function later(ms, fn){
+    return new Promise(function(res){
+      setTimeout(function(){ try { res(fn()); } catch(e){ res(null); } }, ms);
+    });
+  }
+
+  function notifyShare(){
+    if (!role()) return Promise.resolve(null);
+    return later(1000, function(){ return send({ type: "share", excludeRole: role(), url: appUrl() }); });
+  }
+  function notifyComment(text){
+    if (!role()) return Promise.resolve(null);
+    var t = String(text || "").replace(/\s+/g, " ").trim().slice(0, 60);
+    if (!t) return Promise.resolve(null);
+    return later(1000, function(){ return send({ type: "comment", excludeRole: role(), nick: nick(), text: t, url: appUrl() }); });
+  }
+
+  /* 앱을 열 때: 서비스 워커 등록 + 구독 정보 최신으로 올려 두기 */
+  function start(){
+    if (!supported() || !enabled()) return;
+    var reg = ready().catch(function(){ return null; });
+    reg.then(function(){
+      if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+      if (!role()) return;
+      currentSub().then(function(sub){
+        if (sub) return saveRow(sub);
+        return null;
+      }).catch(function(){});
+    });
+  }
+
+  return {
+    supported: supported,
+    isIOS: isIOS,
+    isStandalone: isStandalone,
+    status: status,
+    enable: enable,
+    disable: disable,
+    notifyShare: notifyShare,
+    notifyComment: notifyComment,
+    start: start,
+    send: send
+  };
+})();
+</script>
+<script>
 /* ================= 꾸미기 소품 (사진 캐릭터 + 도트 소품) ================= */
 var DPAL = {"O": "#352724", "o": "#241814", "W": "#fffaf3", "w": "#f2e6d4", "Y": "#eddfc8", "b": "#d8b993", "n": "#a8794f", "N": "#6f4b33", "c": "#8a5a3c", "C": "#5d3a24", "r": "#e2604a", "R": "#a8382a", "p": "#f6a8bd", "P": "#d4738d", "g": "#86c48e", "G": "#4f8a52", "m": "#a9dcd1", "t": "#5fb3ae", "u": "#7fa9d9", "U": "#41577f", "v": "#c6b4e3", "V": "#8f7ab8", "z": "#d5d8e0", "e": "#f4c451", "E": "#c9972e", "d": "#64636f", "D": "#3b3340", "f": "#ffffff", "q": "#bfe3f2", "h": "#9ad0e8", "k": "#2b1f1c", "i": "#8e3a4e", "I": "#b4526b"};
 var DECOR = {
@@ -2337,6 +2586,7 @@ function renderDay(editYear){
       shBtn.addEventListener("click", function(){
         var on = !isShared(me, yy, m, d);
         setShared(me, yy, m, d, on);
+        if (on && typeof CY_PUSH !== "undefined"){ try { CY_PUSH.notifyShare(); } catch(e){} }
         toast(on ? "친구에게 공유했어요" : "공유를 취소했어요");
         renderDay();
       });
@@ -2688,8 +2938,10 @@ function openEditor(card, yy, m, d, existing){
     if (!txt && !url){ toast("한 글자라도 적어 주세요"); ta.focus(); return; }
     var obj = {t: txt.slice(0,2000), mood: picked, at: Date.now()};
     if (url) obj.hw = url;
+    var wasShared = isShared(me, yy, m, d);
     var ok = putEntry(me, yy, m, d, obj);
     setShared(me, yy, m, d, shareOn);
+    if (ok && shareOn && !wasShared && typeof CY_PUSH !== "undefined"){ try { CY_PUSH.notifyShare(); } catch(e){} }
     if (ok) toast("저장했어요");
     renderDay();
   });
@@ -2876,6 +3128,7 @@ function renderShared(){
       if (!Array.isArray(arr)) arr = [];
       arr.push({w: me, t: v.slice(0,120), at: Date.now()});
       lsSet(cmtKey(it.w,it.y,it.m,it.d), JSON.stringify(arr.slice(-30)));
+      if (typeof CY_PUSH !== "undefined"){ try { CY_PUSH.notifyComment(v); } catch(e){} }
       renderShared();
     }
     send.addEventListener("click", submit);
@@ -3481,6 +3734,58 @@ function openMenu(){
   r3.appendChild(b3);
   body.appendChild(r3);
 
+  /* ---- 푸시 알림 ---- */
+  var rP = el("div","srow");
+  var cP = el("div","sl2");
+  cP.appendChild(el("div", null, "🔔 푸시 알림"));
+  var pDesc = el("div","sd","확인 중");
+  cP.appendChild(pDesc);
+  rP.appendChild(cP);
+  var pBtn = el("button","btn-ghost","확인 중");
+  pBtn.disabled = true;
+  rP.appendChild(pBtn);
+  body.appendChild(rP);
+  var pOn = false, pCant = false;
+  function paintPush(st){
+    pOn = (st === "on");
+    pCant = (st === "unsupported");
+    pBtn.disabled = false;
+    if (pOn){
+      pDesc.textContent = "켜짐 · 밤 10시 알림, 공유 일기, 댓글 소식을 받아요";
+      pBtn.textContent = "끄기";
+    } else if (pCant){
+      pDesc.textContent = "이 브라우저에서는 알림을 쓸 수 없어요";
+      pBtn.textContent = "안내";
+    } else {
+      pDesc.textContent = "꺼짐 · 밤 10시 알림과 새 소식을 받아요";
+      pBtn.textContent = "켜기";
+    }
+  }
+  if (typeof CY_PUSH === "undefined"){
+    paintPush("unsupported");
+  } else {
+    CY_PUSH.status().then(paintPush).catch(function(){ paintPush("off"); });
+    pBtn.addEventListener("click", function(){
+      if (pOn){
+        pBtn.disabled = true;
+        CY_PUSH.disable().then(function(){ paintPush("off"); toast("알림을 껐어요"); });
+        return;
+      }
+      if (pCant){ toast("아이폰은 '홈 화면에 추가'로 열어야 알림을 받을 수 있어요"); return; }
+      pBtn.disabled = true;
+      CY_PUSH.enable().then(function(r){
+        if (r && r.ok){ paintPush("on"); toast("알림을 켰어요"); return; }
+        paintPush("off");
+        var why = (r && r.reason) || "";
+        if (why === "ios-tab") toast("아이폰은 '홈 화면에 추가'로 연 앱에서만 알림을 받을 수 있어요");
+        else if (why === "denied") toast("설정에서 알림을 허용해 주세요");
+        else if (why === "unsupported") toast("이 브라우저에서는 알림을 쓸 수 없어요");
+        else if (why === "no-sync") toast("친구와 함께 쓰기를 켜야 알림이 와요");
+        else toast("알림을 켜지 못했어요");
+      });
+    });
+  }
+
   /* ---- 저장소 연결 상태 ---- */
   var si = (typeof CY_SYNC !== "undefined") ? CY_SYNC.statusInfo() : {room:"our5y", mode:"local", state:"idle", lastAt:0};
   var rS = el("div","srow");
@@ -3691,6 +3996,8 @@ function boot(){
     CY_SYNC.start();
     setInterval(function(){ if (_syncPend) syncRefresh(); }, 1500);
   }
+  /* 알림: 서비스 워커를 등록하고, 이미 켜 둔 구독 정보를 최신으로 올려요. */
+  if (typeof CY_PUSH !== "undefined"){ try { CY_PUSH.start(); } catch(e){} }
 }
 boot();
 

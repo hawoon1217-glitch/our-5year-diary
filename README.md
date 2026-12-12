@@ -72,7 +72,36 @@
 | `char1.png`, `char2.png` | 사진에서 딴 두 캐릭터 (픽셀 아트) |
 | `icon.png`, `icon-192.png` | 홈 화면 아이콘 (512 / 192) |
 | `manifest.json` | PWA 매니페스트 (standalone 전체 화면) |
+| `sw.js` | 알림용 서비스 워커 (푸시를 받아 알림을 띄우고, 누르면 앱을 열어요) |
 | `supabase-setup.sql` | 공유 저장소 표 만들기 |
+
+## 알림 (웹 푸시)
+
+세 가지 알림이 와요.
+
+1. **밤 10시 리마인드** — 오늘 일기를 아직 안 쓴 사람에게 (매일 22:00 KST)
+2. **공유 일기** — 친구가 일기를 공유하면 상대에게
+3. **댓글** — 공유 일기에 댓글이 달리면 상대에게
+
+켜는 법: 앱의 설정(⋯) → **🔔 푸시 알림** → **켜기**. 아이폰은 **공유 → 홈 화면에 추가**로 연 앱에서만
+알림을 받을 수 있어요(iOS 16.4 이상). Safari 탭에서 누르면 그 안내가 떠요.
+
+동작 방식
+
+- 기기의 구독 정보는 Supabase `push_subscriptions` 표에 (방 코드 · 역할) 로 저장돼요. → [`push-subscriptions.sql`](../supabase/push-subscriptions.sql)
+- 알림 발송은 Edge Function 두 개가 맡아요. → [`deploy/supabase/functions/`](../supabase/functions)
+  - `send-push`: Web Push(VAPID + AES-128-GCM). 문구는 서버가 정하고, `remind` 는 내부 키가 있어야 보내요.
+  - `daily-remind`: 오늘(KST) 일기를 안 쓴 (방, 역할) 을 찾아 `send-push` 로 리마인드를 보내요.
+- 매일 22:00 KST 발송은 `pg_cron` + `pg_net` 이 `daily-remind` 를 부르는 방식이에요. (13:00 UTC)
+- 비밀값(VAPID 공개/비밀 키, 내부 키)은 Edge Function secrets 에만 있고 저장소에는 없어요.
+
+직접 확인하기
+
+```bash
+curl -s "https://ycehlkagdmtpdbitgqyb.supabase.co/functions/v1/daily-remind?dry=1"   # 오늘 누가 안 썼는지
+curl -s -X POST "https://ycehlkagdmtpdbitgqyb.supabase.co/functions/v1/send-push" \
+  -H 'Content-Type: application/json' -d '{"room":"our5y","type":"share","excludeRole":"p1"}'
+```
 
 ## 개발 메모
 

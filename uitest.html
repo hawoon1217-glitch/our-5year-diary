@@ -1,6 +1,12 @@
 <!DOCTYPE html>
 <html lang="ko" data-wide>
 <head>
+<script>
+window.__ERRS = [];
+window.addEventListener('error', function(e){ window.__ERRS.push('error: ' + (e.message || e.type) + ' @' + (e.filename||'')); });
+window.addEventListener('unhandledrejection', function(e){ window.__ERRS.push('rejection: ' + String(e.reason)); });
+(function(){ var ce = console.error; console.error = function(){ window.__ERRS.push('console.error: ' + Array.prototype.join.call(arguments,' ')); return ce.apply(console, arguments); }; })();
+</script>
 <meta charset="utf-8" />
 <script>
 /* 확인용: 이 브라우저에 저장된 진짜 일기장(localStorage)을 건드리지 않도록 메모리 저장소로 바꿔 끼웁니다. */

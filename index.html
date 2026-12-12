@@ -3140,32 +3140,63 @@ function loadFace(fam, buf){
     });
   });
 }
-/* 이 파일이 한글 글자를 실제로 그리는지 (없으면 한글은 기본 글씨로 보여요)
-   글자 폭은 한글 폰트끼리 대부분 1000units 로 같아서, 폭 대신 모양(픽셀)을 비교해요. */
-function fontDrawsHangul(fam){
+/* 이 파일이 한글 글자를 갖고 있는지 — 파일 안의 cmap 표를 직접 읽어서 확인해요.
+   (없으면 한글은 기본 글씨로 보여요. woff2 처럼 압축된 파일은 판단하지 않고 통과) */
+function fontHasHangul(buf){
   try {
-    var cv = document.createElement("canvas");
-    cv.width = 96; cv.height = 96;
-    var c = cv.getContext("2d");
-    if (!c || !c.getImageData) return true;
-    var sig = function(font){
-      c.clearRect(0, 0, 96, 96);
-      c.font = font;
-      c.fillStyle = "#000";
-      c.textBaseline = "top";
-      c.fillText("글", 6, 4);
-      var d = c.getImageData(0, 0, 96, 96).data, h = 0, ink = 0;
-      for (var i = 0; i < d.length; i += 4){
-        var a = d[i + 3];
-        if (a > 8) ink++;
-        h = (h * 31 + d[i] + a) | 0;
-      }
-      return ink ? h : 0;
+    var dv = new DataView(buf);
+    var tag = function(off){
+      return String.fromCharCode(dv.getUint8(off), dv.getUint8(off + 1), dv.getUint8(off + 2), dv.getUint8(off + 3));
     };
-    var mine = sig("64px " + fam + ", monospace");
-    var fallback = sig("64px monospace");
-    if (!mine) return true;      /* 아무것도 그려지지 않았으면 판단하지 않아요 */
-    return mine !== fallback;
+    var numTables = dv.getUint16(4);
+    var cmapOff = 0;
+    for (var i = 0; i < numTables; i++){
+      var rec = 12 + i * 16;
+      if (tag(rec) === "cmap"){ cmapOff = dv.getUint32(rec + 8); break; }
+    }
+    if (!cmapOff) return true;
+    var nSub = dv.getUint16(cmapOff + 2), sub = 0;
+    for (var j = 0; j < nSub; j++){
+      var r = cmapOff + 4 + j * 8;
+      var pid = dv.getUint16(r), eid = dv.getUint16(r + 2), off = cmapOff + dv.getUint32(r + 4);
+      if (pid === 3 && (eid === 1 || eid === 10) || pid === 0){
+        var fmt0 = dv.getUint16(off);
+        if (fmt0 === 4 || fmt0 === 12){ sub = off; break; }
+      }
+    }
+    if (!sub) return true;
+    var lookup = function(cp){
+      var fmt = dv.getUint16(sub);
+      if (fmt === 4){
+        var segX2 = dv.getUint16(sub + 6);
+        var endBase = sub + 14, startBase = endBase + segX2 + 2;
+        var deltaBase = startBase + segX2, rangeBase = deltaBase + segX2;
+        for (var k = 0; k < segX2 / 2; k++){
+          if (cp > dv.getUint16(endBase + k * 2)) continue;
+          if (cp < dv.getUint16(startBase + k * 2)) return 0;
+          var delta = dv.getInt16(deltaBase + k * 2);
+          var ro = dv.getUint16(rangeBase + k * 2);
+          if (!ro) return (cp + delta) & 0xFFFF;
+          var gi = dv.getUint16(rangeBase + k * 2 + ro + (cp - dv.getUint16(startBase + k * 2)) * 2);
+          return gi ? ((gi + delta) & 0xFFFF) : 0;
+        }
+        return 0;
+      }
+      if (fmt === 12){
+        var groups = dv.getUint32(sub + 12);
+        for (var g = 0; g < groups; g++){
+          var gr = sub + 16 + g * 12;
+          var s = dv.getUint32(gr), e = dv.getUint32(gr + 4);
+          if (cp >= s && cp <= e) return dv.getUint32(gr + 8) + (cp - s);
+        }
+        return 0;
+      }
+      return -1;
+    };
+    var probe = [0xAE00, 0xC528, 0xD558, 0xC6B4, 0xC624, 0xB298]; /* 글 씨 하 운 오 늘 */
+    var hit = 0;
+    for (var p = 0; p < probe.length; p++){ if (lookup(probe[p]) > 0) hit++; }
+    return hit > 0;
   } catch(e){ return true; }
 }
 function addFontFile(file){
@@ -3187,7 +3218,7 @@ function addFontFile(file){
       lsSet("cy_hand_"+me, JSON.stringify(hh));
       renderHand(); renderRoom();
       if (curTab === "diary" && !$("#dayWrap").hidden) renderDay();
-      if (!fontDrawsHangul(fam)) toast("불러왔어요 · 이 파일에는 한글이 없어 한글은 기본 글씨로 보여요");
+      if (!fontHasHangul(buf)) toast("불러왔어요 · 이 파일에는 한글이 없어 한글은 기본 글씨로 보여요");
       else toast("내 글씨체를 불러왔어요");
     }).catch(function(){
       toast("글씨체를 읽지 못했어요 (ttf·otf 확인)");

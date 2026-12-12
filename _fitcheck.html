@@ -870,8 +870,6 @@ h1,h2,h3,p{margin:0}
           </div>
 
           <div class="dsec"><div class="dt">옷 · 드레스</div><div class="rowchips" id="optOutfit"></div></div>
-          <div class="dsec"><div class="dt">옷 · 드레스</div><div class="rowchips" id="optOutfit"></div></div>
-          <div class="dsec"><div class="dt">옷 · 드레스</div><div class="rowchips" id="optOutfit"></div></div>
           <div class="dsec"><div class="dt">모자 · 머리장식</div><div class="rowchips" id="optHat"></div></div>
           <div class="dsec"><div class="dt">안경 · 얼굴</div><div class="rowchips" id="optFace"></div></div>
           <div class="dsec"><div class="dt">목 · 가방</div><div class="rowchips" id="optWear"></div></div>
@@ -972,6 +970,7 @@ h1,h2,h3,p{margin:0}
 
 <div id="toast"></div>
 
+<script>try{localStorage.clear();}catch(e){}</script>
 <script>
 /* ============================================================
    ⚙️ SYNC CONFIG — 친구와 실시간 공유를 켜려면 여기 두 줄만 채우세요.
@@ -3515,28 +3514,6 @@ function renderMini(){
   if (document.activeElement !== inName) inName.value = nameOf(me);
   var inSt = $("#inStatus");
   if (document.activeElement !== inSt) inSt.value = statusOf(me);
-
-  var oHost = $("#optOutfit");
-  if (oHost){
-    var oItems = OUTFIT.map(function(it, i){
-      return {n: it[0], html: outfitThumb(i, L.char)};
-    });
-    chipGroup(oHost, oItems, L.outfit, function(i){
-      if (i === 0) toast("기본 옷으로 돌아왔어요");
-      saveLook({outfit: i});
-    });
-  }
-
-  var oHost = $("#optOutfit");
-  if (oHost){
-    var oItems = OUTFIT.map(function(it, i){
-      return {n: it[0], html: outfitThumb(i, L.char)};
-    });
-    chipGroup(oHost, oItems, L.outfit, function(i){
-      if (i === 0) toast("기본 옷으로 돌아왔어요");
-      saveLook({outfit: i});
-    });
-  }
 
   var oHost = $("#optOutfit");
   if (oHost){

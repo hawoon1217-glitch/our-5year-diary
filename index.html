@@ -18,6 +18,14 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css" />
 <title>우리의 5년 다이어리</title>
 <style>
+/* ============ 하운 손글씨 (HaunHand) : 손으로 쓴 기본 글씨체 ============ */
+@font-face{
+  font-family:HaunHand;
+  src:url(HaunHand.woff2) format("woff2");
+  font-weight:400;
+  font-style:normal;
+  font-display:swap;
+}
 /* ============ tokens ============ */
 :root{
   --bg:#e9e0d1;
@@ -1291,8 +1299,11 @@ var FONTS = [
   {n:"동글동글", f:"Jua"},
   {n:"낙서체", f:'"Kirang Haerang"'},
   {n:"픽셀 글씨", f:"Galmuri11"},
-  {n:"깔끔한 글씨", f:"Pretendard"}
+  {n:"깔끔한 글씨", f:"Pretendard"},
+  {n:"하운 손글씨", f:"HaunHand", mine:true}
 ];
+/* 하운 손글씨는 목록 끝(b8)에 두고(=저장된 b0~b7 의미를 그대로), 칩 줄에서는 맨 앞에 보여요 */
+var FONT_MINE = FONTS.length - 1;
 var INKS = [
   {n:"잉크", c:"#3a3440"},
   {n:"남색", c:"#34507f"},
@@ -1320,7 +1331,7 @@ var PRESETS = [
   {n:2, t:"곱슬 단발", s:"원본 2"}
 ];
 var DEF_HAND = {
-  p1:{font:"b0", ink:0, size:16, lh:180, ls:0},
+  p1:{font:"b"+FONT_MINE, ink:0, size:16, lh:180, ls:0},
   p2:{font:"b1", ink:0, size:16, lh:190, ls:5}
 };
 
@@ -3023,20 +3034,23 @@ function renderHand(){
   var h = handOf(me);
 
   var fontItems = FONTS.map(function(f, i){
-    return {key:"b"+i, n:f.n};
+    return {key:"b"+i, n:f.n, mine:!!f.mine};
   }).concat(customFonts.map(function(f){
     return {key:f.id, n:f.name, custom:true};
   }));
+  /* 하운 손글씨는 스크롤하지 않아도 보이게 맨 앞에 (키는 그대로 b8) */
+  var shown = fontItems.filter(function(it){ return it.mine; })
+    .concat(fontItems.filter(function(it){ return !it.mine; }));
   var curIdx = 0;
-  fontItems.forEach(function(it, i){ if (it.key === h.font) curIdx = i; });
+  shown.forEach(function(it, i){ if (it.key === h.font) curIdx = i; });
   var host = $("#optFont");
   if (host){
     var keep = host.scrollLeft;
     host.textContent = "";
-    fontItems.forEach(function(it, i){
+    shown.forEach(function(it, i){
       var b = el("button", "chip" + (i === curIdx ? " on" : ""));
       b.appendChild(el("span", null, it.n + (it.custom ? " ★" : "")));
-      b.style.fontFamily = it.custom ? (fontDef(it.key).f + ",Pretendard,sans-serif") : (FONTS[i].f + ",Pretendard,sans-serif");
+      b.style.fontFamily = fontDef(it.key).f + ",Pretendard,sans-serif";
       b.addEventListener("click", function(){
         var hh = handOf(me);
         hh.font = it.key;
@@ -3088,7 +3102,7 @@ function renderFontList(){
         ["p1","p2"].forEach(function(w){
           var hh = handOf(w);
           if (hh.font === f.id){
-            hh.font = "b0";
+            hh.font = DEF_HAND[w].font;
             lsSet("cy_hand_"+w, JSON.stringify(hh));
           }
         });
@@ -3100,6 +3114,42 @@ function renderFontList(){
     list.appendChild(row);
   });
 }
+/* 업로드한 글씨체의 CSS 이름은 따옴표 없이 영문·숫자만 써요.
+   (예전 코드는 이름을 '"cyf_..."' 처럼 따옴표까지 넣어서, FontFace 가 등록한
+    family 이름과 CSS font-family 이름이 서로 달라졌어요. 그래서 파일은 목록에
+    뜨고 토스트도 성공으로 나오는데, 미리보기·일기에는 글씨체가 적용되지 않았어요.) */
+function fontFamilyOf(id){ return "cyf_" + String(id || "").replace(/[^A-Za-z0-9_-]/g, ""); }
+function loadFace(fam, buf){
+  var face = null;
+  try { face = new FontFace(fam, buf); } catch(e){ face = null; }
+  var first = face
+    ? face.load().then(function(){ return face; })
+    : Promise.reject(new Error("FontFace 를 만들지 못했어요"));
+  return first.catch(function(err){
+    /* ArrayBuffer 로 못 읽는 브라우저(iOS 사파리 일부 버전)를 위해 blob URL 로 한 번 더 */
+    if (!(window.URL && URL.createObjectURL)) throw err;
+    var url = URL.createObjectURL(new Blob([buf]));
+    var f2 = new FontFace(fam, "url(" + url + ")");
+    return f2.load().then(function(){
+      URL.revokeObjectURL(url);
+      return f2;
+    }, function(e2){
+      URL.revokeObjectURL(url);
+      throw e2;
+    });
+  });
+}
+/* 이 파일이 한글 글자를 실제로 그리는지 (없으면 한글은 기본 글씨로 보여요) */
+function fontDrawsHangul(fam){
+  try {
+    var c = document.createElement("canvas").getContext("2d");
+    c.font = "64px " + fam + ", monospace";
+    var a = c.measureText("글씨").width;
+    c.font = "64px monospace";
+    var b = c.measureText("글씨").width;
+    return Math.abs(a - b) > 0.5;
+  } catch(e){ return true; }
+}
 function addFontFile(file){
   if (!file) return;
   if (file.size > 5*1024*1024){ toast("파일이 너무 커요 (5MB 이하)"); return; }
@@ -3108,11 +3158,8 @@ function addFontFile(file){
   rd.onload = function(){
     var buf = rd.result;
     var id = "u" + Date.now().toString(36) + Math.floor(Math.random()*1000).toString(36);
-    var fam = '"cyf_' + id + '"';
-    var face;
-    try { face = new FontFace(fam, buf); }
-    catch(e){ toast("이 글씨체 파일은 쓸 수 없어요"); return; }
-    face.load().then(function(){
+    var fam = fontFamilyOf(id);
+    loadFace(fam, buf).then(function(face){
       document.fonts.add(face);
       var rec = {id:id, name:name || "내 글씨체", buf:buf, at:Date.now()};
       customFonts.push({id:id, name:rec.name, f:fam, at:rec.at});
@@ -3121,7 +3168,9 @@ function addFontFile(file){
       hh.font = id;
       lsSet("cy_hand_"+me, JSON.stringify(hh));
       renderHand(); renderRoom();
-      toast("내 글씨체를 불러왔어요");
+      if (curTab === "diary" && !$("#dayWrap").hidden) renderDay();
+      if (!fontDrawsHangul(fam)) toast("불러왔어요 · 이 파일에는 한글이 없어 한글은 기본 글씨로 보여요");
+      else toast("내 글씨체를 불러왔어요");
     }).catch(function(){
       toast("글씨체를 읽지 못했어요 (ttf·otf 확인)");
     });
@@ -3133,14 +3182,11 @@ function loadSavedFonts(){
   if (typeof indexedDB === "undefined") return Promise.resolve();
   return idbAll().then(function(recs){
     return Promise.all((recs || []).map(function(rec){
-      var fam = '"cyf_' + rec.id + '"';
-      try {
-        var face = new FontFace(fam, rec.buf);
-        return face.load().then(function(){
-          document.fonts.add(face);
-          customFonts.push({id:rec.id, name:rec.name || "내 글씨체", f:fam, at:rec.at || 0});
-        }).catch(function(){});
-      } catch(e){ return Promise.resolve(); }
+      var fam = fontFamilyOf(rec.id);
+      return loadFace(fam, rec.buf).then(function(face){
+        document.fonts.add(face);
+        customFonts.push({id:rec.id, name:rec.name || "내 글씨체", f:fam, at:rec.at || 0});
+      }).catch(function(){});
     }));
   }).catch(function(){});
 }

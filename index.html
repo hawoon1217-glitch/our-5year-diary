@@ -2173,7 +2173,8 @@ function renderRoomTail(){
   $("#qsShared").textContent = cnt + "편";
   $("#qsDiary").textContent = (!me) ? "비밀번호로 잠김" : (unlocked[me] ? "오늘도 기록하기" : "비밀번호로 잠김");
   var h = me ? handOf(me) : handOf("p1");
-  $("#qsHand").textContent = fontDef(h.font).n;
+  var fd = fontDef(h.font);
+  $("#qsHand").textContent = fd.n || fd.name || "내 글씨";
   $("#homeTitle").textContent = nameOf("p1") + " & " + nameOf("p2") + "의 5년 다이어리";
 }
 

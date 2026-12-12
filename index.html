@@ -350,13 +350,13 @@ h1,h2,h3,p{margin:0}
 .cell{
   position:relative;aspect-ratio:1/1;border-radius:10px;display:flex;
   align-items:center;justify-content:center;
-  font-family:Galmuri11,Pretendard,sans-serif;font-size:14.5px;font-weight:600;
+  font-family:Galmuri11,Pretendard,sans-serif;font-size:clamp(14.5px,4.1vmin,19px);font-weight:600;
   color:var(--calnum);letter-spacing:-.2px;
   border:1px solid transparent;min-width:0;
   transition:transform .07s ease,background .12s ease,border-color .12s ease
 }
 .cell.blank{opacity:0;pointer-events:none}
-.cell .dn{display:grid;place-items:center;width:29px;height:29px;border-radius:50%;line-height:1}
+.cell .dn{display:grid;place-items:center;width:2.05em;height:2.05em;border-radius:50%;line-height:1}
 /* 미니룸 청문 '해'(.sun) 규칙이 일요일 칸까지 덮어쓰지 않도록 한 번 더 막아 둡니다 */
 #calGrid .cell{position:relative;width:auto;height:auto}
 #calGrid .cell.sun{top:auto;right:auto;bottom:auto;left:auto;background:none;box-shadow:none;border-radius:10px}

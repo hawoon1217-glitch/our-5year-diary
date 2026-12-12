@@ -632,6 +632,9 @@ h1,h2,h3,p{margin:0}
 .fontrow{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px dashed var(--line2)}
 .fontrow:last-child{border-bottom:0}
 .fontrow .fname{flex:1;min-width:0;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* ==== 달력: 청문 해(.sun) 규칙이 일요일 칸을 덮어쓰던 문제 수정 ==== */
+#calGrid .cell{position:relative;width:auto;height:auto}
+#calGrid .cell.sun{top:auto;right:auto;bottom:auto;left:auto;background:none;box-shadow:none;border-radius:9px}
 </style>
 </head>
 <body>

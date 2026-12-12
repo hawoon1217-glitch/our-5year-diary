@@ -68,6 +68,7 @@
 | 파일 | 설명 |
 | --- | --- |
 | `index.html` | 앱 전체 (HTML/CSS/JS 한 장, 바깥 라이브러리 없음. 웹폰트만 CDN) |
+| `HaunHand.woff2`, `HaunHand.woff` | 하운 손글씨 글씨체 파일 (기본 글씨체, `@font-face` 로 들어 있어요) |
 | `char1.png`, `char2.png` | 사진에서 딴 두 캐릭터 (픽셀 아트) |
 | `icon.png`, `icon-192.png` | 홈 화면 아이콘 (512 / 192) |
 | `manifest.json` | PWA 매니페스트 (standalone 전체 화면) |
@@ -76,6 +77,10 @@
 ## 개발 메모
 
 - 빌드 도구 없음. `index.html` 하나만 고치면 바로 반영돼요.
+- 하운 손글씨 글씨체는 원본 `downloads/HaunHand.ttf` → `deploy/tools/make_font.py` 로 `fonts/` 에
+  ttf·woff·woff2 를 만들고, `deploy/tools/build.py` 가 이 폴더로 복사해요. (미니앱에는 woff 만 들어가요.)
 - 손글씨 일기는 그림(PNG data URL)으로 저장돼서 5년 뒤에도, 친구 폰에서도 그대로 보여요. 대신 한 편이 커질 수 있어요.
 - 글씨체 파일(ttf/otf)은 그 기기의 IndexedDB 에만 저장돼요(공유되지 않아요).
+  업로드한 글씨체의 CSS 이름은 `cyf_...` (따옴표 없음) — FontFace 와 CSS 의 family 이름이 같아야
+  미리보기·일기에 적용돼요.
 - 데이터 키는 모두 `cy_` 로 시작해요. 공유 모드는 이 키들만 `diary_kv` 로 주고받고, 기기별 설정은 건드리지 않아요.

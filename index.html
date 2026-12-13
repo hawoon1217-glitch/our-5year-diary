@@ -694,7 +694,7 @@ h1,h2,h3,p{margin:0}
 .phgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
 .phgrid[hidden]{display:none}
 .phcell{position:relative;border-radius:9px;overflow:hidden;border:1px solid var(--line2);background:#fff;aspect-ratio:1/1;box-shadow:var(--shadow)}
-.phcell img{width:100%;height:100%;object-fit:cover;display:block}
+.phcell img{width:100%;height:100%;object-fit:cover;display:block;image-rendering:auto}
 .phx{position:absolute;top:3px;right:3px;width:20px;height:20px;border-radius:50%;background:rgba(40,28,22,.66);color:#fff;font-size:11px;line-height:1;display:grid;place-items:center;border:0;padding:0;box-shadow:0 1px 2px rgba(0,0,0,.3)}
 /* 보기 — 폴라로이드 느낌 */
 .phview{display:grid;gap:6px;margin:8px 0 3px}
@@ -702,17 +702,17 @@ h1,h2,h3,p{margin:0}
 .phview.n2{grid-template-columns:1fr 1fr}
 .phview.n3{grid-template-columns:repeat(3,1fr)}
 .phview button{display:block;padding:3px;border:0;background:#fff;border-radius:6px;box-shadow:0 1px 3px rgba(120,85,50,.2);line-height:0;overflow:hidden}
-.phview img{width:100%;display:block;border-radius:4px;object-fit:cover;aspect-ratio:1/1;background:#fff}
+.phview img{width:100%;display:block;border-radius:4px;object-fit:cover;aspect-ratio:1/1;background:#fff;image-rendering:auto}
 .phview.n1 img{aspect-ratio:auto;max-height:320px;object-fit:contain}
 .phview.compact{gap:4px;margin:6px 0 0}
 .phview.compact button{padding:2px}
 /* 모아보기 */
 .lphbadge{font-size:9.5px;color:var(--pink);background:var(--pink-bg);border:1px solid color-mix(in srgb,var(--pink) 45%,transparent);border-radius:999px;padding:1px 7px;font-family:Galmuri11,Pretendard,sans-serif}
 .lphstrip{display:flex;gap:3px;margin-top:5px}
-.lphstrip img{width:34px;height:34px;object-fit:cover;border-radius:6px;border:1px solid var(--line2);background:#fff;display:block}
+.lphstrip img{width:34px;height:34px;object-fit:cover;border-radius:6px;border:1px solid var(--line2);background:#fff;display:block;image-rendering:auto}
 /* 라이트박스 */
 .phlb{position:fixed;inset:0;z-index:130;background:rgba(24,17,13,.94);display:flex;align-items:center;justify-content:center;padding:calc(16px + env(safe-area-inset-top)) 12px calc(20px + env(safe-area-inset-bottom))}
-.phlb img{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;background:#fff;box-shadow:0 12px 42px rgba(0,0,0,.55)}
+.phlb img{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;background:#fff;box-shadow:0 12px 42px rgba(0,0,0,.55);image-rendering:auto}
 .phlb .lbx{position:absolute;top:calc(8px + env(safe-area-inset-top));right:10px;width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.16);color:#fff;font-size:15px;border:1px solid rgba(255,255,255,.3);display:grid;place-items:center}
 .phlb .lbnav{position:absolute;top:50%;transform:translateY(-50%);width:38px;height:56px;border-radius:12px;background:rgba(255,255,255,.13);color:#fff;font-size:20px;border:1px solid rgba(255,255,255,.22);display:grid;place-items:center}
 .phlb .lbnav:disabled{opacity:.22}
@@ -1009,7 +1009,7 @@ h1,h2,h3,p{margin:0}
 <div id="toast"></div>
 
 <script>
-var CY_BUILD = "666d2f99cd";
+var CY_BUILD = "34f7090fea";
 (function(){
   var busy = false;
   function fresh(){
@@ -2169,7 +2169,7 @@ function okImg(s){
 /* 📷 일기 사진 — 한 편에 3장, data:image/jpeg 로 저장 */
 var MAX_PHOTOS = 3;
 function okPhoto(s){
-  return typeof s === "string" && s.length > 40 && s.length < 400000
+  return typeof s === "string" && s.length > 40 && s.length < 760000
     && /^data:image\/(png|webp|jpeg);base64,[A-Za-z0-9+/=]+$/.test(s);
 }
 function photosOf(o){
@@ -3090,13 +3090,30 @@ function scaleJpeg(img, iw, ih, maxDim, q){
   var s = Math.min(1, maxDim / Math.max(iw, ih));
   var w = Math.max(1, Math.round(iw * s));
   var h = Math.max(1, Math.round(ih * s));
+  /* 큰 사진은 한 번에 줄이면 결이 뭉개져요 — 절반씩 나눠 내려온 뒤 마지막 한 번 */
+  var src = img, sw = iw, sh = ih;
+  while (sw > w * 2 && sh > h * 2){
+    var hw = Math.max(1, Math.round(sw / 2));
+    var hh = Math.max(1, Math.round(sh / 2));
+    var half = document.createElement("canvas");
+    half.width = hw; half.height = hh;
+    var hc = half.getContext("2d");
+    if (!hc) break;
+    hc.imageSmoothingEnabled = true;
+    try { hc.imageSmoothingQuality = "high"; } catch(e){}
+    hc.drawImage(src, 0, 0, hw, hh);
+    src = half; sw = hw; sh = hh;
+  }
   var cv = document.createElement("canvas");
   cv.width = w;
   cv.height = h;
   var c = cv.getContext("2d");
+  if (!c) return "";
+  c.imageSmoothingEnabled = true;
+  try { c.imageSmoothingQuality = "high"; } catch(e){}
   c.fillStyle = "#ffffff";
   c.fillRect(0, 0, w, h);
-  c.drawImage(img, 0, 0, w, h);
+  c.drawImage(src, 0, 0, w, h);
   var url = "";
   try { url = cv.toDataURL("image/jpeg", q); } catch(e){ return ""; }
   return (url.indexOf("data:image/jpeg") === 0) ? url : "";
@@ -3110,16 +3127,20 @@ function compressPhoto(file, cb){
     img.onload = function(){
       var iw = img.naturalWidth || img.width;
       var ih = img.naturalHeight || img.height;
-      var tries = [[900,0.78],[900,0.66],[760,0.62],[620,0.56]];
+      /* 아이폰 레티나(3배)에서도 또렷하게 — 긴 변 1440px · 품질 0.88부터,
+         너무 무거울 때만 한 단계씩(1200/0.82 → 1080/0.78) 조용히 낮춰요 */
+      var tries = [[1440,0.88],[1200,0.82],[1080,0.78],[900,0.72]];
+      var TARGET = 320000;   /* 이 길이를 넘으면 다음 단계로 */
+      var HARD = 700000;     /* 저장·동기화 안전선 */
       var best = "";
       for (var i=0;i<tries.length;i++){
         var u = "";
         try { u = scaleJpeg(img, iw, ih, tries[i][0], tries[i][1]); } catch(e){ u = ""; }
         if (!u) continue;
-        best = u;
-        if (u.length <= 118000) break;
+        if (!best || u.length < best.length) best = u;
+        if (u.length <= TARGET) break;
       }
-      cb((best && best.length <= 400000) ? best : "");
+      cb((best && best.length <= HARD) ? best : "");
     };
     img.src = String(fr.result || "");
   };

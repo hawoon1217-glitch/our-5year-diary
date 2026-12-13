@@ -684,6 +684,41 @@ h1,h2,h3,p{margin:0}
 .fontrow{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px dashed var(--line2)}
 .fontrow:last-child{border-bottom:0}
 .fontrow .fname{flex:1;min-width:0;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* ============ 📷 일기 사진 ============ */
+.phwrap{margin-top:9px}
+.photobar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.photobtn{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--ink2);border:1px dashed color-mix(in srgb,var(--orange) 50%,transparent);border-radius:999px;padding:6px 12px;background:var(--orange-bg);font-weight:600;white-space:nowrap}
+.photobtn.full{opacity:.45;border-style:solid}
+.photo-note{font-size:10.5px;color:var(--ink2);font-family:Galmuri11,Pretendard,sans-serif}
+.phfile{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip:rect(0 0 0 0);pointer-events:none}
+.phgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
+.phgrid[hidden]{display:none}
+.phcell{position:relative;border-radius:9px;overflow:hidden;border:1px solid var(--line2);background:#fff;aspect-ratio:1/1;box-shadow:var(--shadow)}
+.phcell img{width:100%;height:100%;object-fit:cover;display:block}
+.phx{position:absolute;top:3px;right:3px;width:20px;height:20px;border-radius:50%;background:rgba(40,28,22,.66);color:#fff;font-size:11px;line-height:1;display:grid;place-items:center;border:0;padding:0;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+/* 보기 — 폴라로이드 느낌 */
+.phview{display:grid;gap:6px;margin:8px 0 3px}
+.phview.n1{grid-template-columns:1fr}
+.phview.n2{grid-template-columns:1fr 1fr}
+.phview.n3{grid-template-columns:repeat(3,1fr)}
+.phview button{display:block;padding:3px;border:0;background:#fff;border-radius:6px;box-shadow:0 1px 3px rgba(120,85,50,.2);line-height:0;overflow:hidden}
+.phview img{width:100%;display:block;border-radius:4px;object-fit:cover;aspect-ratio:1/1;background:#fff}
+.phview.n1 img{aspect-ratio:auto;max-height:320px;object-fit:contain}
+.phview.compact{gap:4px;margin:6px 0 0}
+.phview.compact button{padding:2px}
+/* 모아보기 */
+.lphbadge{font-size:9.5px;color:var(--pink);background:var(--pink-bg);border:1px solid color-mix(in srgb,var(--pink) 45%,transparent);border-radius:999px;padding:1px 7px;font-family:Galmuri11,Pretendard,sans-serif}
+.lphstrip{display:flex;gap:3px;margin-top:5px}
+.lphstrip img{width:34px;height:34px;object-fit:cover;border-radius:6px;border:1px solid var(--line2);background:#fff;display:block}
+/* 라이트박스 */
+.phlb{position:fixed;inset:0;z-index:130;background:rgba(24,17,13,.94);display:flex;align-items:center;justify-content:center;padding:calc(16px + env(safe-area-inset-top)) 12px calc(20px + env(safe-area-inset-bottom))}
+.phlb img{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;background:#fff;box-shadow:0 12px 42px rgba(0,0,0,.55)}
+.phlb .lbx{position:absolute;top:calc(8px + env(safe-area-inset-top));right:10px;width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.16);color:#fff;font-size:15px;border:1px solid rgba(255,255,255,.3);display:grid;place-items:center}
+.phlb .lbnav{position:absolute;top:50%;transform:translateY(-50%);width:38px;height:56px;border-radius:12px;background:rgba(255,255,255,.13);color:#fff;font-size:20px;border:1px solid rgba(255,255,255,.22);display:grid;place-items:center}
+.phlb .lbnav:disabled{opacity:.22}
+.phlb .pv{left:6px}
+.phlb .nx{right:6px}
+.phlb .lbcount{position:absolute;bottom:calc(10px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-family:Galmuri11,Pretendard,sans-serif;font-size:11px;color:rgba(255,255,255,.78);letter-spacing:.6px}
 /* ==== 달력: 청문 해(.sun) 규칙이 일요일 칸을 덮어쓰던 문제 수정 ==== */
 #calGrid .cell{position:relative;width:auto;height:auto}
 #calGrid .cell.sun{top:auto;right:auto;bottom:auto;left:auto;background:none;box-shadow:none;border-radius:9px}
@@ -974,7 +1009,7 @@ h1,h2,h3,p{margin:0}
 <div id="toast"></div>
 
 <script>
-var CY_BUILD = "25bbf8aae3";
+var CY_BUILD = "666d2f99cd";
 (function(){
   var busy = false;
   function fresh(){
@@ -2131,17 +2166,34 @@ function okImg(s){
   return typeof s === "string" && s.length > 40 && s.length < 900000
     && /^data:image\/(png|webp|jpeg);base64,[A-Za-z0-9+/=]+$/.test(s);
 }
+/* 📷 일기 사진 — 한 편에 3장, data:image/jpeg 로 저장 */
+var MAX_PHOTOS = 3;
+function okPhoto(s){
+  return typeof s === "string" && s.length > 40 && s.length < 400000
+    && /^data:image\/(png|webp|jpeg);base64,[A-Za-z0-9+/=]+$/.test(s);
+}
+function photosOf(o){
+  var out = [];
+  if (!o || !Array.isArray(o.photos)) return out;
+  for (var i=0;i<o.photos.length;i++){
+    if (out.length >= MAX_PHOTOS) break;
+    if (okPhoto(o.photos[i])) out.push(o.photos[i]);
+  }
+  return out;
+}
 function getEntry(w,y,m,d){
   var o = lsJson(entryKey(w,y,m,d), null);
   if (!o) return null;
   var t = (typeof o.t === "string") ? o.t : "";
   var hw = okImg(o.hw) ? o.hw : "";
-  if (!t.trim() && !hw) return null;
+  var ph = photosOf(o);
+  if (!t.trim() && !hw && !ph.length) return null;
   return {
     t: t.slice(0,2000),
     mood: (typeof o.mood === "string" && MOODS.indexOf(o.mood) >= 0) ? o.mood : "",
     at: (typeof o.at === "number") ? o.at : 0,
-    hw: hw
+    hw: hw,
+    photos: ph
   };
 }
 function putEntry(w,y,m,d,obj){ return lsSet(entryKey(w,y,m,d), JSON.stringify(obj)); }
@@ -2183,7 +2235,7 @@ function scanData(){
       var ok = false;
       try {
         var o = JSON.parse(lsGet(k, ""));
-        ok = !!(o && ((typeof o.t === "string" && o.t.trim()) || okImg(o.hw)));
+        ok = !!(o && ((typeof o.t === "string" && o.t.trim()) || okImg(o.hw) || photosOf(o).length));
       } catch(e){ ok = false; }
       if (ok) idx.ent[who][kd] = true;
     } else {
@@ -2982,6 +3034,7 @@ function renderList(){
     top.appendChild(el("span", tg.cls, tg.txt));
     if (e.mood) top.appendChild(el("span","lmood", e.mood));
     if (sh) top.appendChild(el("span","lshare","공유 중 ♡"));
+    if (e.photos && e.photos.length) top.appendChild(el("span","lphbadge","📷 " + e.photos.length));
     main.appendChild(top);
     if (e.hw && !e.t){
       var im = el("img","lthumb");
@@ -2991,6 +3044,17 @@ function renderList(){
     } else {
       main.appendChild(el("div","lsnip", e.t));
       if (e.hw) main.appendChild(el("div","lnone","🖼️ 손글씨도 함께 있어요"));
+    }
+    if (e.photos && e.photos.length){
+      var strip = el("div","lphstrip");
+      e.photos.forEach(function(u){
+        var pim = document.createElement("img");
+        pim.src = u;
+        pim.alt = "일기 사진";
+        pim.loading = "lazy";
+        strip.appendChild(pim);
+      });
+      main.appendChild(strip);
     }
     var tm = fmtTime(e.at);
     main.appendChild(el("div","lnone", tm ? (tm + "에 씀") : (WD[new Date(it.y, it.m-1, it.d).getDay()] + "요일")));
@@ -3019,7 +3083,128 @@ function fmtTime(ts){
   return ap + " " + h + ":" + pad2(mi);
 }
 
-function entryInto(host, e, who){
+/* ================= 📷 사진 ================= */
+/* 올린 사진을 canvas 로 줄여 data URL 로 바꿔요 (긴 변 900px, JPEG). */
+function scaleJpeg(img, iw, ih, maxDim, q){
+  if (!iw || !ih) return "";
+  var s = Math.min(1, maxDim / Math.max(iw, ih));
+  var w = Math.max(1, Math.round(iw * s));
+  var h = Math.max(1, Math.round(ih * s));
+  var cv = document.createElement("canvas");
+  cv.width = w;
+  cv.height = h;
+  var c = cv.getContext("2d");
+  c.fillStyle = "#ffffff";
+  c.fillRect(0, 0, w, h);
+  c.drawImage(img, 0, 0, w, h);
+  var url = "";
+  try { url = cv.toDataURL("image/jpeg", q); } catch(e){ return ""; }
+  return (url.indexOf("data:image/jpeg") === 0) ? url : "";
+}
+function compressPhoto(file, cb){
+  var fr = new FileReader();
+  fr.onerror = function(){ cb(""); };
+  fr.onload = function(){
+    var img = new Image();
+    img.onerror = function(){ cb(""); };
+    img.onload = function(){
+      var iw = img.naturalWidth || img.width;
+      var ih = img.naturalHeight || img.height;
+      var tries = [[900,0.78],[900,0.66],[760,0.62],[620,0.56]];
+      var best = "";
+      for (var i=0;i<tries.length;i++){
+        var u = "";
+        try { u = scaleJpeg(img, iw, ih, tries[i][0], tries[i][1]); } catch(e){ u = ""; }
+        if (!u) continue;
+        best = u;
+        if (u.length <= 118000) break;
+      }
+      cb((best && best.length <= 400000) ? best : "");
+    };
+    img.src = String(fr.result || "");
+  };
+  fr.readAsDataURL(file);
+}
+function openPhotoLb(list, idx){
+  if (!list || !list.length) return;
+  var ov = el("div","phlb");
+  var i = Math.max(0, Math.min(list.length - 1, idx | 0));
+  var im = document.createElement("img");
+  im.alt = "첨부한 사진";
+  ov.appendChild(im);
+  var ct = el("div","lbcount","");
+  ov.appendChild(ct);
+  var x = el("button","lbx","✕");
+  x.type = "button";
+  x.setAttribute("aria-label", "사진 닫기");
+  ov.appendChild(x);
+  var pv = null, nx = null;
+  function paint(){
+    im.src = list[i];
+    ct.textContent = list.length > 1 ? ((i+1) + " / " + list.length) : "";
+    if (pv) pv.disabled = (i <= 0);
+    if (nx) nx.disabled = (i >= list.length - 1);
+  }
+  function close(){
+    document.removeEventListener("keydown", onKey);
+    if (ov.parentNode) ov.parentNode.removeChild(ov);
+  }
+  function onKey(ev){
+    if (ev.key === "Escape") close();
+    else if (ev.key === "ArrowLeft" && i > 0){ i--; paint(); }
+    else if (ev.key === "ArrowRight" && i < list.length - 1){ i++; paint(); }
+  }
+  x.addEventListener("click", function(ev){ ev.stopPropagation(); close(); });
+  ov.addEventListener("click", function(ev){ if (ev.target === ov) close(); });
+  if (list.length > 1){
+    pv = el("button","lbnav pv","‹");
+    nx = el("button","lbnav nx","›");
+    pv.type = "button";
+    nx.type = "button";
+    pv.setAttribute("aria-label", "이전 사진");
+    nx.setAttribute("aria-label", "다음 사진");
+    pv.addEventListener("click", function(ev){ ev.stopPropagation(); if (i > 0){ i--; paint(); } });
+    nx.addEventListener("click", function(ev){ ev.stopPropagation(); if (i < list.length - 1){ i++; paint(); } });
+    ov.appendChild(pv);
+    ov.appendChild(nx);
+    var sx = 0, sy = 0;
+    ov.addEventListener("touchstart", function(ev){
+      var t = ev.touches && ev.touches[0];
+      if (t){ sx = t.clientX; sy = t.clientY; }
+    }, { passive: true });
+    ov.addEventListener("touchend", function(ev){
+      var t = ev.changedTouches && ev.changedTouches[0];
+      if (!t) return;
+      var dx = t.clientX - sx, dy = t.clientY - sy;
+      if (Math.abs(dx) > 46 && Math.abs(dx) > Math.abs(dy)){
+        if (dx < 0 && i < list.length - 1) i++;
+        else if (dx > 0 && i > 0) i--;
+        paint();
+      }
+    }, { passive: true });
+  }
+  document.addEventListener("keydown", onKey);
+  document.body.appendChild(ov);
+  paint();
+}
+function photoGrid(list, compact){
+  var g = el("div", "phview n" + list.length + (compact ? " compact" : ""));
+  list.forEach(function(u, i){
+    var b = el("button");
+    b.type = "button";
+    b.setAttribute("aria-label", "사진 " + (i+1) + " 크게 보기");
+    var im = document.createElement("img");
+    im.src = u;
+    im.alt = "일기 사진 " + (i+1);
+    im.loading = "lazy";
+    b.appendChild(im);
+    b.addEventListener("click", function(){ openPhotoLb(list, i); });
+    g.appendChild(b);
+  });
+  return g;
+}
+
+function entryInto(host, e, who, compact){
   if (e.hw){
     var im = el("img","hwimg");
     im.src = e.hw;
@@ -3030,6 +3215,7 @@ function entryInto(host, e, who){
     if (e.mood) host.appendChild(el("span","mood", e.mood + " "));
     host.appendChild(document.createTextNode(e.t));
   }
+  if (e.photos && e.photos.length) host.appendChild(photoGrid(e.photos, compact));
 }
 
 function renderDay(editYear){
@@ -3403,6 +3589,87 @@ function openEditor(card, yy, m, d, existing){
   bDraw.addEventListener("click", function(){ setMode("draw"); });
   setMode(mode);
 
+  /* ---- 📷 사진 (한 편에 3장) ---- */
+  var photos = (existing && existing.photos) ? existing.photos.slice(0, MAX_PHOTOS) : [];
+  var phWrap = el("div","phwrap");
+  var phBar = el("div","photobar");
+  var phBtn = el("button","photobtn","📷 사진");
+  phBtn.type = "button";
+  var phCnt = el("span","photo-note","");
+  var phIn = document.createElement("input");
+  phIn.type = "file";
+  phIn.accept = "image/*";
+  phIn.multiple = true;
+  phIn.className = "phfile";
+  phIn.setAttribute("aria-label", "사진 고르기");
+  var phGrid = el("div","phgrid");
+  phGrid.hidden = true;
+  phBar.appendChild(phBtn);
+  phBar.appendChild(phCnt);
+  phWrap.appendChild(phBar);
+  phWrap.appendChild(phGrid);
+  phWrap.appendChild(phIn);
+  wrap.appendChild(phWrap);
+
+  function paintPhotos(){
+    phGrid.textContent = "";
+    phGrid.hidden = !photos.length;
+    photos.forEach(function(u, i){
+      var cell = el("div","phcell");
+      var im = document.createElement("img");
+      im.src = u;
+      im.alt = "첨부한 사진 " + (i+1);
+      im.addEventListener("click", function(){ openPhotoLb(photos, i); });
+      cell.appendChild(im);
+      var rm = el("button","phx","✕");
+      rm.type = "button";
+      rm.setAttribute("aria-label", "사진 " + (i+1) + " 빼기");
+      rm.addEventListener("click", function(ev){
+        ev.preventDefault();
+        ev.stopPropagation();
+        photos.splice(i, 1);
+        paintPhotos();
+      });
+      cell.appendChild(rm);
+      phGrid.appendChild(cell);
+    });
+    phCnt.textContent = photos.length
+      ? (photos.length + " / " + MAX_PHOTOS)
+      : ("사진은 " + MAX_PHOTOS + "장까지");
+    phBtn.classList.toggle("full", photos.length >= MAX_PHOTOS);
+  }
+  paintPhotos();
+
+  phBtn.addEventListener("click", function(){
+    if (photos.length >= MAX_PHOTOS){ toast("사진은 한 편에 " + MAX_PHOTOS + "장까지예요"); return; }
+    phIn.click();
+  });
+  phIn.addEventListener("change", function(){
+    var fs = [], list = this.files || [];
+    for (var i=0;i<list.length;i++) fs.push(list[i]);
+    this.value = "";
+    fs = fs.filter(function(f){ return f && /^image\//.test(f.type || ""); });
+    if (!fs.length){ toast("사진 파일만 넣을 수 있어요"); return; }
+    var room = MAX_PHOTOS - photos.length;
+    if (fs.length > room) toast("사진은 한 편에 " + MAX_PHOTOS + "장까지라 " + room + "장만 넣었어요");
+    fs = fs.slice(0, Math.max(0, room));
+    if (!fs.length) return;
+    phCnt.textContent = "사진 넣는 중…";
+    var queue = fs.slice(), bad = 0;
+    (function next(){
+      if (!queue.length){
+        paintPhotos();
+        if (bad) toast(bad + "장은 넣지 못했어요");
+        return;
+      }
+      compressPhoto(queue.shift(), function(url){
+        if (url && photos.length < MAX_PHOTOS) photos.push(url);
+        else bad++;
+        next();
+      });
+    })();
+  });
+
   var row = el("div","edrow");
   var shareOn = existing ? isShared(me,yy,m,d) : false;
   var shareWrap = el("button", "switch" + (shareOn ? " on" : ""));
@@ -3427,9 +3694,10 @@ function openEditor(card, yy, m, d, existing){
     var txt = ta.value.replace(/\s+$/,"");
     var url = "";
     try { url = pad.st.export(); } catch(e){ url = ""; }
-    if (!txt && !url){ toast("한 글자라도 적어 주세요"); ta.focus(); return; }
+    if (!txt && !url && !photos.length){ toast("한 글자라도 적어 주세요"); ta.focus(); return; }
     var obj = {t: txt.slice(0,2000), mood: picked, at: Date.now()};
     if (url) obj.hw = url;
+    if (photos.length) obj.photos = photos.slice(0, MAX_PHOTOS);
     var wasShared = isShared(me, yy, m, d);
     var ok = putEntry(me, yy, m, d, obj);
     setShared(me, yy, m, d, shareOn);
@@ -3480,7 +3748,7 @@ function openEditor(card, yy, m, d, existing){
         item.appendChild(ph2);
         var tx = el("div","pasttext");
         tx.style.cssText = handCSS(me);
-        entryInto(tx, p.e, me);
+        entryInto(tx, p.e, me, true);
         if (p.e.t.length > 120) tx.classList.add("clamp");
         item.appendChild(tx);
         if (p.e.t.length > 120){

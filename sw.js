@@ -1,13 +1,39 @@
 /* ============================================================
-   우리의 5년 다이어리 — 푸시 알림 서비스 워커
+   우리의 5년 다이어리 — 푸시 알림 + 항상 새 화면 서비스 워커
    · 캐시는 하지 않아요. (앱은 항상 네트워크에서 새로 받아요)
+   · 화면(HTML) 요청은 캐시를 건너뛰고 받아요 — 홈 화면 앱이 예전
+     화면을 계속 보여주지 않도록.
    · push: 알림을 띄우고, 누르면 앱의 해당 화면을 열어요.
    ============================================================ */
+var SW_BUILD = "6";   /* 이 파일만 고쳐도 아이폰이 새 워커를 받아요 */
+
 self.addEventListener("install", function(e){
   self.skipWaiting();
 });
+
 self.addEventListener("activate", function(e){
-  e.waitUntil(self.clients.claim());
+  e.waitUntil((async function(){
+    /* 예전 버전이 남긴 캐시(있다면)를 모두 지워요 */
+    try {
+      var keys = await caches.keys();
+      await Promise.all(keys.map(function(k){ return caches.delete(k); }));
+    } catch(err){}
+    try { await self.clients.claim(); } catch(err){}
+  })());
+});
+
+/* 화면(문서) 요청은 HTTP 캐시도 건너뛰고 새로 받아요. */
+self.addEventListener("fetch", function(e){
+  var req = e.request;
+  if (!req || req.method !== "GET") return;
+  if (req.mode !== "navigate" && req.destination !== "document") return;
+  e.respondWith((async function(){
+    try {
+      return await fetch(req, { cache: "no-store" });
+    } catch(err){
+      try { return await fetch(req, { cache: "reload" }); } catch(err2){ return fetch(req); }
+    }
+  })());
 });
 
 self.addEventListener("push", function(event){

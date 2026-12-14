@@ -1009,7 +1009,7 @@ h1,h2,h3,p{margin:0}
 <div id="toast"></div>
 
 <script>
-var CY_BUILD = "a423e1470c";
+var CY_BUILD = "ecee2174dc";
 (function(){
   var busy = false;
   function fresh(){
@@ -1336,7 +1336,10 @@ var CY_SYNC = (function(){
    CY_PUSH — 웹 푸시 알림 (밤 10시 리마인드 · 공유 일기 · 댓글)
    ------------------------------------------------------------
    · 알림 구독 정보를 Supabase push_subscriptions 표에 올려요.
-     (방 코드 + 역할별로 한 줄, 기기마다 다른 id)
+     (방 코드 + 역할 + 기기마다 한 줄)
+   · 앱을 열거나 접속자를 고를 때마다, 기기의 구독이 서버 표에
+     그대로 있는지 확인하고 빠져 있으면 조용히 다시 올려요.
+     → 폰에서는 "켜짐"인데 서버에 줄이 없어서 알림이 안 오던 문제를 막아요.
    · 공유/댓글을 남기면 Edge Function(send-push)에 알려서
      상대 기기로 알림을 보내요. (내 기기는 빼고)
    · 아이폰은 '홈 화면에 추가'로 연 앱에서만 알림을 받을 수 있어요.
@@ -1348,6 +1351,8 @@ var CY_PUSH = (function(){
   var TABLE = "/rest/v1/push_subscriptions";
   var FN = "/functions/v1/send-push";
   var ID_KEY = "cy_push_id";
+  /* 앱을 여닫을 때마다 서버를 두드리지 않도록, 확인은 이 간격으로만 해요. */
+  var SYNC_GAP = 20000;
 
   function cfg(){
     var c = (typeof CONFIG !== "undefined" && CONFIG) ? CONFIG : {};
@@ -1387,6 +1392,9 @@ var CY_PUSH = (function(){
   function supported(){
     return ("serviceWorker" in navigator) && ("PushManager" in window) && ("Notification" in window);
   }
+  function granted(){
+    return (typeof Notification !== "undefined" && Notification.permission === "granted");
+  }
 
   function deviceId(){
     var v = "";
@@ -1403,6 +1411,8 @@ var CY_PUSH = (function(){
     }
     return v;
   }
+  /* 줄 하나 = 기기 + 역할. 같은 폰에서 접속자를 바꿔도 서로 덮어쓰지 않아요. */
+  function rowId(w){ return deviceId() + "-" + w; }
 
   function b64u(buf){
     var b = new Uint8Array(buf || new ArrayBuffer(0)), s = "";
@@ -1434,12 +1444,47 @@ var CY_PUSH = (function(){
     }).catch(function(){ return null; });
   }
 
-  function saveRow(sub, who){
+  /* ---- 서버(push_subscriptions) 쪽 ---- */
+
+  /* 이 방·역할로 서버에 올라가 있는 줄들. 못 읽으면 null(오프라인 등). */
+  function serverRows(w){
+    var c = cfg();
+    var q = TABLE + "?select=id,room,role,endpoint"
+      + "&room=eq." + encodeURIComponent(room())
+      + "&role=eq." + encodeURIComponent(w);
+    return fetch(c.url + q, { headers: headers(), cache: "no-store" })
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .catch(function(){ return null; });
+  }
+  function listed(rows, endpoint){
+    if (!rows || !rows.length) return false;
+    for (var i=0;i<rows.length;i++){
+      if (rows[i] && rows[i].endpoint === endpoint) return true;
+    }
+    return false;
+  }
+
+  /* 같은 브라우저(같은 주소)를 가리키는 옛 줄을 정리해요.
+     - 예전 방식(id=기기 id 하나)으로 남은 줄
+     - 홈 화면 앱을 지웠다 다시 추가해 기기 id 가 바뀌기 전의 줄
+     이 기기에서 만든 주소만 지우므로 상대 기기 줄은 건드리지 않아요. */
+  function prune(endpoint, w){
+    var c = cfg();
+    var q = TABLE
+      + "?room=eq." + encodeURIComponent(room())
+      + "&endpoint=eq." + encodeURIComponent(endpoint)
+      + "&id=neq." + encodeURIComponent(rowId(w))
+      + "&id=not.like." + encodeURIComponent(deviceId() + "-*");
+    fetch(c.url + q, { method: "DELETE", headers: headers({ "Prefer": "return=minimal" }), cache: "no-store" })
+      .catch(function(){});
+  }
+
+  function saveRow(sub, w){
     var c = cfg();
     var row = {
-      id: deviceId(),
+      id: rowId(w),
       room: room(),
-      role: role(who) || "p1",
+      role: w,
       endpoint: sub.endpoint,
       p256dh: b64u(sub.getKey("p256dh")),
       auth: b64u(sub.getKey("auth")),
@@ -1450,14 +1495,59 @@ var CY_PUSH = (function(){
       headers: headers({ "Prefer": "resolution=merge-duplicates,return=minimal" }),
       body: JSON.stringify([row]),
       cache: "no-store"
-    }).then(function(r){ return r.ok; }).catch(function(){ return false; });
+    }).then(function(r){
+      if (!r.ok) return false;
+      prune(sub.endpoint, w);
+      return true;
+    }).catch(function(){ return false; });
   }
 
-  /* 구독 상태: "on" | "off" | "unsupported" */
-  function status(){
+  /* 기기에서 구독이 사라졌을 때(권한은 그대로) 조용히 다시 만들어요. */
+  function resubscribe(w){
+    return ready().then(function(reg){
+      return reg.pushManager.getSubscription().then(function(old){
+        if (old) return old;
+        return reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: u8(VAPID_PUBLIC_KEY)
+        });
+      });
+    }).then(function(sub){
+      return sub ? saveRow(sub, w) : false;
+    }).catch(function(){ return false; });
+  }
+
+  /* 구독 상태: "on" | "on-local"(기기만 켜짐·서버 미등록) | "off" | "unsupported" */
+  function status(who){
     if (!supported()) return Promise.resolve("unsupported");
-    if (typeof Notification === "undefined" || Notification.permission !== "granted") return Promise.resolve("off");
-    return currentSub().then(function(s){ return s ? "on" : "off"; });
+    if (!granted()) return Promise.resolve("off");
+    var w = role(who);
+    return currentSub().then(function(sub){
+      if (!sub) return "off";
+      if (!enabled() || !w) return "on";
+      return serverRows(w).then(function(rows){
+        if (rows === null) return "on";     /* 확인 실패 — 기기 상태대로 보여 줘요 */
+        return listed(rows, sub.endpoint) ? "on" : "on-local";
+      }).catch(function(){ return "on"; });
+    }).catch(function(){ return "off"; });
+  }
+
+  /* 기기 구독을 서버 표에 맞춰요(없으면 다시 올려요).
+     결과: "ok" | "repaired" | "no-role" | "no-sync" | "off" | "unsupported" | "no-sub" | "error" */
+  function sync(who){
+    if (!supported()) return Promise.resolve("unsupported");
+    if (!enabled()) return Promise.resolve("no-sync");
+    var w = role(who);
+    if (!w) return Promise.resolve("no-role");      /* 누구인지 정해지면 다시 불러요 */
+    if (!granted()) return Promise.resolve("off");
+    return currentSub().then(function(sub){
+      if (!sub) return resubscribe(w).then(function(ok){ return ok ? "repaired" : "no-sub"; });
+      return serverRows(w).then(function(rows){
+        if (rows === null) return "error";
+        if (listed(rows, sub.endpoint)) return "ok";
+        return saveRow(sub, w).then(function(ok){ return ok ? "repaired" : "error"; });
+      });
+    }).catch(function(){ return "error"; });
   }
 
   /* 알림 켜기 */
@@ -1468,9 +1558,7 @@ var CY_PUSH = (function(){
     if (isIOS() && !isStandalone()) return Promise.resolve({ ok: false, reason: "ios-tab" });
     if (!role(who)) return Promise.resolve({ ok: false, reason: "no-role" });
 
-    var ask = (Notification.permission === "granted")
-      ? Promise.resolve("granted")
-      : Notification.requestPermission();
+    var ask = granted() ? Promise.resolve("granted") : Notification.requestPermission();
 
     return ask.then(function(perm){
       if (perm !== "granted") return { ok: false, reason: "denied" };
@@ -1483,7 +1571,7 @@ var CY_PUSH = (function(){
           });
         });
       }).then(function(sub){
-        return saveRow(sub, who).then(function(ok){
+        return saveRow(sub, role(who)).then(function(ok){
           return ok ? { ok: true } : { ok: false, reason: "save" };
         });
       });
@@ -1495,14 +1583,16 @@ var CY_PUSH = (function(){
     });
   }
 
-  /* 알림 끄기 */
+  /* 알림 끄기 — 이 기기가 올린 줄(역할·방 무관)을 모두 지워요. */
   function disable(){
     return currentSub().then(function(sub){
       var done = sub ? sub.unsubscribe().catch(function(){ return false; }) : Promise.resolve(true);
       return done.then(function(){
-        var c = cfg();
-        return fetch(c.url + TABLE + "?id=eq." + encodeURIComponent(deviceId()), {
-          method: "DELETE", headers: headers(), cache: "no-store"
+        var c = cfg(), d = deviceId();
+        var q = TABLE + "?or=(" + "id.eq." + encodeURIComponent(d)
+          + ",id.like." + encodeURIComponent(d + "-*") + ")";
+        return fetch(c.url + q, {
+          method: "DELETE", headers: headers({ "Prefer": "return=minimal" }), cache: "no-store"
         }).catch(function(){});
       }).then(function(){ return true; });
     }).catch(function(){ return false; });
@@ -1556,39 +1646,65 @@ var CY_PUSH = (function(){
     return later(1000, function(){ return send({ type: "comment", excludeRole: w, nick: n, text: t, url: appUrl() }); });
   }
 
-  /* 앱을 열 때: 서비스 워커 등록 + 구독 정보 최신으로 올려 두기 */
+  /* ---- 앱을 열 때 ----
+     역할이 정해져 있으면 바로 서버와 맞춰 보고, 아직이면(누구세요 화면)
+     앱이 접속자를 고를 때 start(역할)을 다시 불러 줘요. */
+  var lastSyncAt = 0, listening = false;
+
+  function quietSync(){
+    if (!role()) return;
+    if (!supported() || !enabled() || !granted()) return;
+    var now = Date.now();
+    if (now - lastSyncAt < SYNC_GAP) return;
+    lastSyncAt = now;
+    sync().catch(function(){});
+  }
+
   function start(who){
     if (who) setRole(who);
-    /* 앱이 다시 앞으로 나올 때마다 sw.js 를 새로 확인해요(업데이트 확인). */
-    if ("serviceWorker" in navigator){
-      var ping = function(){
+    if (!listening){
+      listening = true;
+      if ("serviceWorker" in navigator){
+        try {
+          navigator.serviceWorker.getRegistration().then(function(reg){
+            if (reg && reg.update) reg.update();
+          }).catch(function(){});
+        } catch(e){}
+      }
+      document.addEventListener("visibilitychange", function(){
         if (document.hidden) return;
-        navigator.serviceWorker.getRegistration().then(function(reg){
-          if (reg && reg.update) reg.update();
-        }).catch(function(){});
-      };
-      document.addEventListener("visibilitychange", ping);
-      window.addEventListener("focus", ping);
+        if ("serviceWorker" in navigator){
+          try {
+            navigator.serviceWorker.getRegistration().then(function(reg){
+              if (reg && reg.update) reg.update();
+            }).catch(function(){});
+          } catch(e){}
+        }
+        quietSync();
+      });
+      window.addEventListener("focus", quietSync);
+      window.addEventListener("online", function(){ lastSyncAt = 0; quietSync(); });
+      /* 역할을 늦게 골라도 몇 번 더 확인해요. */
+      setTimeout(quietSync, 1500);
+      setTimeout(quietSync, 6000);
+      setTimeout(quietSync, 15000);
     }
-    if (!supported() || !enabled()) return;
-    ready().then(function(){
-      return refresh(who);
-    }).catch(function(){});
-  }
-  /* 지금 구독을 (방·역할) 기준으로 다시 올려요. */
-  function refresh(who){
-    if (!supported() || !enabled()) return Promise.resolve(false);
-    if (typeof Notification === "undefined" || Notification.permission !== "granted") return Promise.resolve(false);
-    if (!role(who)) return Promise.resolve(false);
-    return currentSub().then(function(sub){
-      if (!sub) return false;
-      return saveRow(sub, who);
-    }).catch(function(){ return false; });
+    if (!supported() || !enabled() || !granted()) return;
+    if (!role()){
+      lastSyncAt = 0;
+      return;
+    }
+    if (!lastSyncAt){
+      lastSyncAt = Date.now();
+      ready().then(function(){ return sync(); }).catch(function(){});
+    }
   }
 
   return {
     supported: supported,
-    refresh: refresh,
+    refresh: sync,
+    repair: sync,
+    sync: sync,
     setRole: setRole,
     isIOS: isIOS,
     isStandalone: isStandalone,
@@ -2283,6 +2399,9 @@ function loadIdentity(){
 function setIdentity(w){
   me = w;
   ssSet("cy_who", w);
+  /* 접속자를 고르면 알림 구독 정보도 그 역할로 서버에 다시 맞춰 둬요.
+     (앱을 새로 열면 역할이 비어 있어 자동 확인이 건너뛰어지던 문제) */
+  if (typeof CY_PUSH !== "undefined"){ try { CY_PUSH.start(w); } catch(e){} }
   renderAll();
 }
 
@@ -4594,15 +4713,19 @@ function openMenu(){
   pBtn.disabled = true;
   rP.appendChild(pBtn);
   body.appendChild(rP);
-  var pOn = false, pCant = false;
+  /* st: "on"(기기+서버 모두 연결됨) · "on-local"(기기는 켜졌는데 서버 등록이 빠짐)
+     · "off" · "unsupported" */
+  var pState = "off", pCant = false, pBusy = false;
   function paintPush(st){
-    pOn = (st === "on");
+    pState = st;
     pCant = (st === "unsupported");
-    pBtn.disabled = false;
-    if (pOn){
+    pBtn.disabled = (st === "checking") || pBusy;
+    if (st === "on"){
       pDesc.textContent = "켜짐 · 밤 10시 알림, 공유 일기, 댓글 소식을 받아요";
       pBtn.textContent = "끄기";
-      if (typeof CY_PUSH !== "undefined" && CY_PUSH.refresh){ try { CY_PUSH.refresh(me); } catch(e){} }
+    } else if (st === "on-local"){
+      pDesc.textContent = "기기는 켜져 있는데 서버에 등록이 비어 있어요 · 다시 연결해 둘게요";
+      pBtn.textContent = "다시 연결";
     } else if (pCant){
       pDesc.textContent = "이 브라우저에서는 알림을 쓸 수 없어요";
       pBtn.textContent = "안내";
@@ -4611,16 +4734,42 @@ function openMenu(){
       pBtn.textContent = "켜기";
     }
   }
+  /* 기기 상태만 보지 않고 서버 표에 줄이 있는지까지 확인해요.
+     빠져 있으면 조용히 다시 올려 두고, 그래도 안 되면 버튼으로 다시 연결하게 해요. */
+  function repairPush(announce){
+    pBusy = true;
+    paintPush(pState);
+    CY_PUSH.repair(me).then(function(r){
+      pBusy = false;
+      var ok = (r === "ok" || r === "repaired");
+      paintPush(ok ? "on" : "on-local");
+      if (ok){ if (announce) toast("알림을 다시 연결했어요"); }
+      else if (announce) toast("서버에 연결하지 못했어요 · 잠시 뒤 다시 시도해 주세요");
+    }, function(){
+      pBusy = false;
+      paintPush("on-local");
+      if (announce) toast("서버에 연결하지 못했어요 · 잠시 뒤 다시 시도해 주세요");
+    });
+  }
+  function checkPush(){
+    paintPush("checking");
+    CY_PUSH.status(me).then(function(st){
+      paintPush(st);
+      if (st === "on-local") repairPush(false);
+    }, function(){ paintPush("off"); });
+  }
   if (typeof CY_PUSH === "undefined"){
     paintPush("unsupported");
   } else {
-    CY_PUSH.status().then(paintPush).catch(function(){ paintPush("off"); });
+    checkPush();
     pBtn.addEventListener("click", function(){
-      if (pOn){
+      if (pBusy) return;
+      if (pState === "on"){
         pBtn.disabled = true;
         CY_PUSH.disable().then(function(){ paintPush("off"); toast("알림을 껐어요"); });
         return;
       }
+      if (pState === "on-local"){ repairPush(true); return; }
       if (pCant){ toast("아이폰은 '홈 화면에 추가'로 열어야 알림을 받을 수 있어요"); return; }
       pBtn.disabled = true;
       CY_PUSH.enable(me).then(function(r){
@@ -4631,6 +4780,7 @@ function openMenu(){
         else if (why === "denied") toast("설정에서 알림을 허용해 주세요");
         else if (why === "unsupported") toast("이 브라우저에서는 알림을 쓸 수 없어요");
         else if (why === "no-sync") toast("친구와 함께 쓰기를 켜야 알림이 와요");
+        else if (why === "no-role") toast("먼저 누구인지 골라 주세요");
         else toast("알림을 켜지 못했어요");
       });
     });

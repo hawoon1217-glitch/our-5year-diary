@@ -88,7 +88,14 @@
 
 동작 방식
 
-- 기기의 구독 정보는 Supabase `push_subscriptions` 표에 (방 코드 · 역할) 로 저장돼요. → [`push-subscriptions.sql`](../supabase/push-subscriptions.sql)
+- 기기의 구독 정보는 Supabase `push_subscriptions` 표에 (방 코드 · 역할 · 기기) 로 저장돼요. → [`push-subscriptions.sql`](../supabase/push-subscriptions.sql)
+- 앱을 열어 접속자를 고르면, 기기의 구독이 서버 표에 그대로 있는지 확인하고 빠져 있으면 **조용히 다시 올려요**.
+  (폰에서는 "켜짐"인데 서버 줄이 사라져 그 사람만 알림이 안 오던 문제를 막아요. 앱이 앞으로 나올 때·인터넷이 돌아올 때도 확인해요.)
+- 설정의 🔔 줄은 기기 상태만 보지 않고 서버 등록까지 확인해서 **켜짐 · 서버 연결됨 / 다시 연결** 로 보여 줘요.
+  "다시 연결"이 뜨면 버튼 한 번으로 다시 올릴 수 있어요.
+- 표의 한 줄은 기기 + 역할 단위예요. 같은 폰에서 접속자를 바꿔도 서로 덮어쓰지 않아요.
+- `send-push` 는 구독이 끝났다고 푸시 서비스가 확정한 경우(404/410, `Unregistered`, `VapidPkHashMismatch`)에만 표에서 지워요.
+  토큰 만료 같은 잠깐의 오류로는 지우지 않아요.
 - 알림 발송은 Edge Function 두 개가 맡아요. → [`deploy/supabase/functions/`](../supabase/functions)
   - `send-push`: Web Push(VAPID + AES-128-GCM). 문구는 서버가 정하고, `remind` 는 내부 키가 있어야 보내요.
   - `daily-remind`: 오늘(KST) 일기를 안 쓴 (방, 역할) 을 찾아 `send-push` 로 리마인드를 보내요.

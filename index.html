@@ -1276,8 +1276,8 @@ var CY_STORE = (function(){
 
   /* 화면을 떠나기 전에 아직 못 쓴 값을 IndexedDB 로 밀어 넣어요. */
   function flushNow(){ if (Object.keys(pend).length) flush(); }
-  document.addEventListener("visibilitychange", function(){ if (document.hidden) flushNow(); });
-  window.addEventListener("pagehide", flushNow);
+  try { document.addEventListener("visibilitychange", function(){ if (document.hidden) flushNow(); }); } catch(e){}
+  try { window.addEventListener("pagehide", flushNow); } catch(e){}
 
   return {
     ready: ready, get: get, set: set, del: del, has: has, keys: keys,
@@ -1291,7 +1291,7 @@ var CY_STORE = (function(){
 })();
 </script>
 <script>
-var CY_BUILD = "dc0332636c";
+var CY_BUILD = "3b47277869";
 (function(){
   var busy = false;
   function fresh(){
@@ -3983,12 +3983,16 @@ function hwPad(existing){
 /* 지금 열려 있는 편집기의 임시저장 함수 — 앱을 나가거나 다른 앱으로 갈 때
    한 번 더 저장하려고 여기에 걸어 둬요. */
 var _curDraft = null;
-document.addEventListener("visibilitychange", function(){
-  if (document.hidden && _curDraft){ try { _curDraft(); } catch(e){} }
-});
-window.addEventListener("pagehide", function(){
-  if (_curDraft){ try { _curDraft(); } catch(e){} }
-});
+try {
+  document.addEventListener("visibilitychange", function(){
+    if (document.hidden && _curDraft){ try { _curDraft(); } catch(e){} }
+  });
+} catch(e){}
+try {
+  window.addEventListener("pagehide", function(){
+    if (_curDraft){ try { _curDraft(); } catch(e){} }
+  });
+} catch(e){}
 
 function openEditor(card, yy, m, d, existing){
   card.textContent = "";

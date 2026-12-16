@@ -1075,6 +1075,24 @@ var CY_STORE = (function(){
     });
   }
 
+  /* 이 브라우저에서 IndexedDB 쓰기가 정말 되는지 한 값으로 확인해요.
+     미니앱처럼 특이한 곳에서 열리면 DB 는 열리는데 쓰기가 막히기도 하는데,
+     그럴 때 localStorage 로 안전하게 되돌아가기 위해서예요. */
+  function probe(){
+    return new Promise(function(res){
+      var done = false;
+      function fin(ok){ if (done) return; done = true; res(ok); }
+      try {
+        var tx = db.transaction(OS, "readwrite");
+        tx.objectStore(OS).put("1", "__probe__");
+        tx.oncomplete = function(){ fin(true); };
+        tx.onerror = function(){ fin(false); };
+        tx.onabort = function(){ fin(false); };
+        setTimeout(function(){ fin(false); }, 4000);
+      } catch(e){ fin(false); }
+    });
+  }
+
   function putMany(list){
     if (!HAS || !db || !list.length) return Promise.resolve(0);
     return new Promise(function(res, rej){
@@ -1135,11 +1153,14 @@ var CY_STORE = (function(){
       };
       rq.onsuccess = function(ev){
         db = ev.target.result;
-        HAS = true;
         try { db.onversionchange = function(){ try { db.close(); } catch(e){} }; } catch(e){}
-        loadAll().then(function(){
-          migrate().then(function(n){ finish(n); }, function(){ finish(0); });
-        }, function(err){ fail(err); finish(0); });
+        probe().then(function(ok){
+          if (!ok){ HAS = false; finish(); return; }
+          HAS = true;
+          loadAll().then(function(){
+            migrate().then(function(n){ finish(n); }, function(){ finish(0); });
+          }, function(err){ fail(err); finish(0); });
+        });
       };
       rq.onerror = function(){ HAS = false; finish(); };
       rq.onblocked = function(){ HAS = false; finish(); };
@@ -1188,9 +1209,15 @@ var CY_STORE = (function(){
     function back(err){
       flushing = false;
       fail(err);
-      /* 실패한 값은 다시 한 번 시도해요 (용량 문제면 그대로 실패해요). */
-      for (k in batch){ if (own(batch, k) && !own(pend, k)) pend[k] = batch[k]; }
-      if (!pendT) pendT = setTimeout(flush, 4000);
+      var quota = (err && err.name === "QuotaExceededError");
+      for (k in batch){
+        if (!own(batch, k)) continue;
+        /* IndexedDB 에 못 넣었으면 적어도 localStorage 에는 남겨 둬요 (안 되면 그냥 넘어감). */
+        if (batch[k] !== null) localSet(k, batch[k]);
+        /* 용량 문제로 실패한 값은 같은 값으로 계속 다시 시도하지 않아요. */
+        if (!quota && !own(pend, k)) pend[k] = batch[k];
+      }
+      if (!quota && !pendT) pendT = setTimeout(flush, 4000);
     }
     tx.onerror = function(){ back(tx.error); };
     tx.onabort = function(){ back(tx.error || new Error("abort")); };
@@ -1264,7 +1291,7 @@ var CY_STORE = (function(){
 })();
 </script>
 <script>
-var CY_BUILD = "42383429b6";
+var CY_BUILD = "dc0332636c";
 (function(){
   var busy = false;
   function fresh(){

@@ -472,6 +472,9 @@ h1,h2,h3,p{margin:0}
 .btn-ghost{font-size:11.5px;color:var(--ink2);border:1px solid var(--line);border-radius:999px;padding:6px 11px;background:var(--panel)}
 .btn-danger{font-size:11.5px;color:#c9605f;border:1px solid #e7b9b6;border-radius:999px;padding:6px 11px;background:transparent}
 .cnt{font-size:10px;color:var(--ink2);font-family:Galmuri11,Pretendard,sans-serif;margin-left:auto}
+.draftbar{display:flex;align-items:center;gap:8px;margin:0 0 6px;padding:5px 9px;border-radius:9px;background:var(--orange-bg);border:1px dashed color-mix(in srgb,var(--orange) 45%,transparent)}
+.draftnote{font-size:10.5px;color:var(--orange-d);font-family:Galmuri11,Pretendard,sans-serif}
+.draftdel{margin-left:auto;font-size:10px;color:var(--ink2);border:1px solid var(--line);border-radius:999px;padding:2px 8px;background:var(--paper)}
 .confirmbar{display:flex;align-items:center;gap:8px;margin-top:9px;font-size:11.5px;color:#c9605f}
 
 /* ============ shared ============ */
@@ -1008,8 +1011,260 @@ h1,h2,h3,p{margin:0}
 
 <div id="toast"></div>
 
+
 <script>
-var CY_BUILD = "ecee2174dc";
+/* ============================================================
+   CY_STORE — 일기·사진을 담는 저장소 (IndexedDB)
+   ------------------------------------------------------------
+   왜: localStorage 는 5MB 까지만 담겨서, 사진이 붙은 일기를 몇 편 쓰면
+       "저장 공간이 부족해요" 가 뜨고 쓰던 글이 날아갔어요.
+       IndexedDB 는 기기에 따라 수백 MB 를 담을 수 있어요.
+   어떻게: 모든 cy_* 값을 메모리(MEM)에 올려 두고, 읽기는 메모리에서 하고
+       쓰기는 IndexedDB 로 해요. 그래서 앱의 나머지 코드는 예전처럼
+       lsGet / lsSet 을 그대로 쓰면 돼요.
+   처음 켤 때: 예전 localStorage 에 있던 cy_* 를 모두 IndexedDB 로 옮기고,
+       옮긴 것이 확인된 뒤 무거운 키(cy_diary_ / cy_share_ / cy_like_ /
+       cy_cmt_ / cy_draft_)만 localStorage 에서 지워요. 이름·핀·꾸미기처럼
+       작은 설정값은 localStorage 에도 남겨 둬요.
+   IndexedDB 를 못 쓰는 브라우저에서는 예전처럼 localStorage 로 동작해요.
+   ============================================================ */
+var CY_STORE = (function(){
+  "use strict";
+  var DB_NAME = "cy_diary_store", DB_VER = 1, OS = "kv";
+  var LOCAL_MAX = 4000;                             /* localStorage 에도 남길 값의 최대 길이 */
+  var HEAVY = /^cy_(diary|share|like|cmt|draft)_/;  /* 사진·글이 붙는 무거운 키 */
+  var MEM = {}, HAS = false, db = null, readyP = null;
+  var pend = {}, pendT = null, flushing = false;
+  var errCb = null, chgCb = [], bc = null;
+
+  function own(o, k){ return Object.prototype.hasOwnProperty.call(o, k); }
+  function localGet(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }
+  function localSet(k, v){ try { localStorage.setItem(k, v); return true; } catch(e){ return false; } }
+  function localDel(k){ try { localStorage.removeItem(k); } catch(e){} }
+  function localKeys(){
+    var out = [];
+    try { for (var i=0;i<localStorage.length;i++){ var k = localStorage.key(i); if (k) out.push(k); } } catch(e){}
+    return out;
+  }
+
+  function fail(err){
+    var name = (err && err.name) || "";
+    if (errCb){ try { errCb(name, err); } catch(e){} }
+  }
+
+  /* ---------- IndexedDB 열기 ---------- */
+  function loadAll(){
+    return new Promise(function(res, rej){
+      var tx;
+      try { tx = db.transaction(OS, "readonly"); } catch(e){ rej(e); return; }
+      var out = {}, rq;
+      try { rq = tx.objectStore(OS).openCursor(); } catch(e){ rej(e); return; }
+      rq.onsuccess = function(ev){
+        var c = ev.target.result;
+        if (!c) return;
+        if (typeof c.value === "string") out[String(c.key)] = c.value;
+        c.continue();
+      };
+      rq.onerror = function(){ rej(rq.error); };
+      tx.oncomplete = function(){
+        for (var k in out) if (own(out, k)) MEM[k] = out[k];
+        res(Object.keys(out).length);
+      };
+      tx.onerror = function(){ rej(tx.error); };
+      tx.onabort = function(){ rej(tx.error || new Error("abort")); };
+    });
+  }
+
+  function putMany(list){
+    if (!HAS || !db || !list.length) return Promise.resolve(0);
+    return new Promise(function(res, rej){
+      var tx;
+      try { tx = db.transaction(OS, "readwrite"); } catch(e){ rej(e); return; }
+      var os = tx.objectStore(OS);
+      for (var i=0;i<list.length;i++) os.put(list[i].v, list[i].k);
+      tx.oncomplete = function(){ res(list.length); };
+      tx.onerror = function(){ rej(tx.error); };
+      tx.onabort = function(){ rej(tx.error || new Error("abort")); };
+    });
+  }
+
+  /* ---------- localStorage → IndexedDB 옮기기 (처음 한 번) ---------- */
+  function migrate(){
+    if (!HAS) return Promise.resolve(0);
+    var ks = localKeys(), puts = [], old = [], i, k, v;
+    for (i=0;i<ks.length;i++){
+      k = ks[i];
+      if (k.indexOf("cy_") !== 0) continue;
+      v = localGet(k);
+      if (v === null) continue;
+      if (!own(MEM, k)){
+        MEM[k] = v;
+        puts.push({k:k, v:v});
+      }
+      if (HEAVY.test(k)) old.push(k);
+    }
+    return putMany(puts).then(function(){
+      /* 옮겨진 것이 확인된 뒤에야 localStorage 에서 지워요 (데이터 보호). */
+      for (var j=0;j<old.length;j++){
+        if (own(MEM, old[j])) localDel(old[j]);
+      }
+      return puts.length + old.length;
+    }, function(err){
+      /* 옮기지 못했으면 localStorage 는 그대로 둬요. */
+      fail(err);
+      return 0;
+    });
+  }
+
+  function init(){
+    if (readyP) return readyP;
+    readyP = new Promise(function(res){
+      var done = false;
+      function finish(extra){
+        if (done) return;
+        done = true;
+        res({ moved: extra || 0, idb: HAS });
+      }
+      if (typeof indexedDB === "undefined"){ HAS = false; finish(); return; }
+      var rq;
+      try { rq = indexedDB.open(DB_NAME, DB_VER); }
+      catch(e){ HAS = false; finish(); return; }
+      rq.onupgradeneeded = function(ev){
+        var d = ev.target.result;
+        if (!d.objectStoreNames.contains(OS)) d.createObjectStore(OS);
+      };
+      rq.onsuccess = function(ev){
+        db = ev.target.result;
+        HAS = true;
+        try { db.onversionchange = function(){ try { db.close(); } catch(e){} }; } catch(e){}
+        loadAll().then(function(){
+          migrate().then(function(n){ finish(n); }, function(){ finish(0); });
+        }, function(err){ fail(err); finish(0); });
+      };
+      rq.onerror = function(){ HAS = false; finish(); };
+      rq.onblocked = function(){ HAS = false; finish(); };
+      /* 열리지 않고 멈춰 있으면 앱이 멈추지 않게 그냥 진행해요. */
+      setTimeout(function(){ if (!done && !db){ HAS = false; finish(); } }, 6000);
+    });
+    return readyP;
+  }
+
+  /* ---------- 읽기 ---------- */
+  function get(k, d){
+    if (own(MEM, k)) return MEM[k];
+    return (d === undefined) ? null : d;
+  }
+  function has(k){ return own(MEM, k); }
+  function keys(){
+    var out = [];
+    for (var k in MEM) if (own(MEM, k)) out.push(k);
+    return out;
+  }
+
+  /* ---------- 쓰기 ---------- */
+  function flush(){
+    pendT = null;
+    if (!HAS || !db) return;
+    if (flushing){ if (Object.keys(pend).length) pendT = setTimeout(flush, 200); return; }
+    var batch = pend, k, puts = [], dels = [];
+    pend = {};
+    for (k in batch){
+      if (!own(batch, k)) continue;
+      if (batch[k] === null) dels.push(k);
+      else puts.push({k:k, v:batch[k]});
+    }
+    if (!puts.length && !dels.length) return;
+    var tx;
+    try { tx = db.transaction(OS, "readwrite"); }
+    catch(e){ fail(e); return; }
+    var os = tx.objectStore(OS);
+    for (var i=0;i<puts.length;i++) os.put(puts[i].v, puts[i].k);
+    for (var j=0;j<dels.length;j++) os.delete(dels[j]);
+    flushing = true;
+    tx.oncomplete = function(){
+      flushing = false;
+      if (Object.keys(pend).length && !pendT) pendT = setTimeout(flush, 40);
+    };
+    function back(err){
+      flushing = false;
+      fail(err);
+      /* 실패한 값은 다시 한 번 시도해요 (용량 문제면 그대로 실패해요). */
+      for (k in batch){ if (own(batch, k) && !own(pend, k)) pend[k] = batch[k]; }
+      if (!pendT) pendT = setTimeout(flush, 4000);
+    }
+    tx.onerror = function(){ back(tx.error); };
+    tx.onabort = function(){ back(tx.error || new Error("abort")); };
+  }
+  function queue(k, v){
+    pend[k] = v;
+    if (!HAS) return;
+    if (!pendT) pendT = setTimeout(flush, 40);
+  }
+
+  function set(k, v){
+    v = String(v);
+    MEM[k] = v;
+    var mirrored = !HEAVY.test(k) && v.length <= LOCAL_MAX;
+    if (mirrored) localSet(k, v);
+    else localDel(k);
+    var ok = true;
+    /* IndexedDB 가 없는 브라우저는 예전처럼 localStorage 에 담아요 (용량은 그대로 한계). */
+    if (!HAS && !mirrored) ok = localSet(k, v);
+    queue(k, v);
+    announce(k, v);
+    return ok;
+  }
+  function del(k){
+    delete MEM[k];
+    localDel(k);
+    queue(k, null);
+    announce(k, null);
+  }
+
+  /* ---------- 다른 탭에 알리기 (localStorage 의 storage 이벤트 대신) ---------- */
+  function announce(k, v){
+    if (!bc) return;
+    try { bc.postMessage({k:k, v:v}); } catch(e){}
+  }
+  function onChange(fn){ if (typeof fn === "function") chgCb.push(fn); }
+  function onError(fn){ errCb = fn; }
+  function ready(cb){
+    var p = init();
+    if (typeof cb === "function") p.then(function(){ cb(); }, function(){ cb(); });
+    return p;
+  }
+
+  try {
+    if (typeof BroadcastChannel !== "undefined"){
+      bc = new BroadcastChannel("cy_store");
+      bc.onmessage = function(ev){
+        var m = ev && ev.data;
+        if (!m || typeof m.k !== "string") return;
+        if (m.v === null || m.v === undefined){ delete MEM[m.k]; localDel(m.k); }
+        else { MEM[m.k] = String(m.v); }
+        for (var i=0;i<chgCb.length;i++){ try { chgCb[i](m.k); } catch(e){} }
+      };
+    }
+  } catch(e){}
+
+  /* 화면을 떠나기 전에 아직 못 쓴 값을 IndexedDB 로 밀어 넣어요. */
+  function flushNow(){ if (Object.keys(pend).length) flush(); }
+  document.addEventListener("visibilitychange", function(){ if (document.hidden) flushNow(); });
+  window.addEventListener("pagehide", flushNow);
+
+  return {
+    ready: ready, get: get, set: set, del: del, has: has, keys: keys,
+    onChange: onChange, onError: onError, flushNow: flushNow,
+    stats: function(){
+      var n = 0, bytes = 0;
+      for (var k in MEM){ if (!own(MEM, k)) continue; n++; bytes += String(MEM[k]).length; }
+      return { idb: HAS, keys: n, bytes: bytes };
+    }
+  };
+})();
+</script>
+<script>
+var CY_BUILD = "42383429b6";
 (function(){
   var busy = false;
   function fresh(){
@@ -1066,11 +1321,16 @@ var CY_SYNC = (function(){
   var POLL_MS = 5000;
   var TABLE = "/rest/v1/diary_kv";
 
+  /* 저장소 어댑터 — 앱 안에 CY_STORE(IndexedDB)가 있으면 그걸 쓰고,
+     없으면 예전처럼 localStorage 를 쓴다. 어느 쪽이든 값은 문자열 하나다. */
+  function S(){ return (typeof CY_STORE !== "undefined" && CY_STORE) ? CY_STORE : null; }
   var raw = {
-    get: function(k){ try { return localStorage.getItem(k); } catch(e){ return null; } },
-    set: function(k,v){ try { localStorage.setItem(k, v); return true; } catch(e){ return false; } },
-    del: function(k){ try { localStorage.removeItem(k); } catch(e){} },
+    get: function(k){ var s = S(); if (s) return s.get(k, null); try { return localStorage.getItem(k); } catch(e){ return null; } },
+    set: function(k,v){ var s = S(); if (s){ s.set(k, v); return true; } try { localStorage.setItem(k, v); return true; } catch(e){ return false; } },
+    del: function(k){ var s = S(); if (s){ s.del(k); return; } try { localStorage.removeItem(k); } catch(e){} },
     keys: function(){
+      var s = S();
+      if (s) return s.keys();
       var out = [];
       try { for (var i=0;i<localStorage.length;i++){ var k = localStorage.key(i); if (k) out.push(k); } } catch(e){}
       return out;
@@ -1090,7 +1350,11 @@ var CY_SYNC = (function(){
   }
   function enabled(){ var c = cfg(); return !!(c.url && c.key); }
   function iso(ms){ return new Date(ms).toISOString(); }
-  function isDataKey(k){ return typeof k === "string" && k.indexOf("cy_") === 0 && k !== META_TS && k !== META_ROOM; }
+  /* cy_draft_ 는 이 기기에서만 쓰는 임시저장이라 주고받지 않는다. */
+  function isDataKey(k){
+    return typeof k === "string" && k.indexOf("cy_") === 0
+      && k !== META_TS && k !== META_ROOM && k.indexOf("cy_draft_") !== 0;
+  }
 
   function roomId(){
     var m = /[?&]room=([A-Za-z0-9_-]{1,40})/.exec(location.search || "");
@@ -1197,14 +1461,26 @@ var CY_SYNC = (function(){
     pumping = true;
     st.state = "syncing";
     var jobs = [];
-    if (rows.length){
-      jobs.push(fetch(cfg().url + TABLE + "?on_conflict=room,key", {
+    /* 사진이 붙은 일기는 한 줄이 1MB 에 가까워서, 한 번에 다 보내면 요청이
+       너무 커져 거절될 수 있다. 줄들을 적당한 크기로 나눠 보낸다. */
+    var BATCH = 350000, chunk = [], chunkLen = 0, i2, r2, len2;
+    for (i2=0;i2<rows.length;i2++){
+      r2 = rows[i2];
+      len2 = (r2.value ? r2.value.length : 0) + 200;
+      if (chunk.length && chunkLen + len2 > BATCH){ jobs.push(chunk); chunk = []; chunkLen = 0; }
+      chunk.push(r2);
+      chunkLen += len2;
+    }
+    if (chunk.length) jobs.push(chunk);
+    var posts = jobs.map(function(bt){
+      return fetch(cfg().url + TABLE + "?on_conflict=room,key", {
         method: "POST",
         headers: headers({ "Prefer": "resolution=merge-duplicates,return=minimal" }),
-        body: JSON.stringify(rows),
+        body: JSON.stringify(bt),
         cache: "no-store"
-      }));
-    }
+      });
+    });
+    jobs = posts;
     for (var i=0;i<dels.length;i++){
       jobs.push(fetch(cfg().url + TABLE + "?room=eq." + encodeURIComponent(st.room) + "&key=eq." + encodeURIComponent(dels[i]), {
         method: "DELETE", headers: headers(), cache: "no-store"
@@ -2106,17 +2382,36 @@ function toast(msg){
   clearTimeout(_toastT);
   _toastT = setTimeout(function(){ t.classList.remove("on"); }, 2000);
 }
+/* 값은 CY_STORE(IndexedDB)가 들고 있어요. 여기서는 거기에 읽고 씁니다.
+   localStorage 는 이름·핀처럼 작은 설정값만 함께 담아 둬요. */
 function lsGet(k, d){
+  if (typeof CY_STORE !== "undefined") return CY_STORE.get(k, d);
   try { var v = localStorage.getItem(k); return v === null ? d : v; } catch(e){ return d; }
 }
 function lsSet(k, v){
-  try { localStorage.setItem(k, v); } catch(e){ toast("저장 공간이 부족해요"); return false; }
-  if (typeof CY_SYNC !== "undefined") CY_SYNC.touch(k, v);
-  return true;
+  v = String(v);
+  if (typeof CY_STORE !== "undefined"){
+    var ok = CY_STORE.set(k, v);
+    if (typeof CY_SYNC !== "undefined"){ try { CY_SYNC.touch(k, v); } catch(e){} }
+    if (!ok) toast("저장 공간이 부족해요");
+    return ok;
+  }
+  try { localStorage.setItem(k, v); return true; } catch(e){ toast("저장 공간이 부족해요"); return false; }
 }
 function lsDel(k){
+  if (typeof CY_STORE !== "undefined"){
+    CY_STORE.del(k);
+    if (typeof CY_SYNC !== "undefined"){ try { CY_SYNC.touch(k, null); } catch(e){} }
+    return;
+  }
   try { localStorage.removeItem(k); } catch(e){}
-  if (typeof CY_SYNC !== "undefined") CY_SYNC.touch(k, null);
+}
+/* 저장된 키 전체 (예전에는 localStorage 를 직접 돌았어요) */
+function storeKeys(){
+  if (typeof CY_STORE !== "undefined") return CY_STORE.keys();
+  var out = [];
+  try { for (var i=0;i<localStorage.length;i++){ var k = localStorage.key(i); if (k) out.push(k); } } catch(e){}
+  return out;
 }
 function lsJson(k, d){
   var v = lsGet(k, null);
@@ -2336,13 +2631,44 @@ function cmtsOf(w,y,m,d){
           });
 }
 
+/* ===== 💾 임시저장 (쓰다 만 글) ===== */
+function draftKey(w,y,m,d){ return "cy_draft_"+w+"_"+dkey(y,m,d); }
+function draftOf(k){
+  var o = lsJson(k, null);
+  if (!o || typeof o !== "object") return null;
+  var ph = [];
+  if (Array.isArray(o.photos)){
+    for (var i=0;i<o.photos.length && ph.length<MAX_PHOTOS;i++) if (okPhoto(o.photos[i])) ph.push(o.photos[i]);
+  }
+  return {
+    t: (typeof o.t === "string") ? o.t.slice(0,2000) : "",
+    mood: (typeof o.mood === "string" && MOODS.indexOf(o.mood) >= 0) ? o.mood : "",
+    hw: okImg(o.hw) ? o.hw : "",
+    photos: ph,
+    mode: (o.mode === "draw") ? "draw" : "type",
+    at: (typeof o.at === "number") ? o.at : 0
+  };
+}
+/* 저장된 일기와 다른 내용일 때만 "복구할 임시저장"으로 봐요. */
+function draftDiffers(d, e){
+  if (!d) return false;
+  var eT = e ? String(e.t || "") : "";
+  var eMood = e ? String(e.mood || "") : "";
+  var eHw = e ? String(e.hw || "") : "";
+  var ePh = (e && e.photos) ? e.photos : [];
+  if (String(d.t || "").replace(/\s+$/,"") !== eT.replace(/\s+$/,"")) return true;
+  if (String(d.mood || "") !== eMood) return true;
+  if (String(d.hw || "") !== eHw) return true;
+  if (d.photos.length !== ePh.length) return true;
+  for (var i=0;i<d.photos.length;i++) if (d.photos[i] !== ePh[i]) return true;
+  return false;
+}
+
 function scanData(){
   var idx = {ent:{p1:{},p2:{}}, sh:{p1:{},p2:{}}};
-  var n = 0;
-  try { n = localStorage.length; } catch(e){ n = 0; }
-  for (var i=0;i<n;i++){
-    var k = null;
-    try { k = localStorage.key(i); } catch(e){ continue; }
+  var ks = storeKeys();
+  for (var i=0;i<ks.length;i++){
+    var k = ks[i];
     if (!k || (k.indexOf("cy_diary_") !== 0 && k.indexOf("cy_share_") !== 0)) continue;
     var m = k.match(/^cy_(diary|share)_(p1|p2)_(\d{4})_(\d{2})_(\d{2})$/);
     if (!m) continue;
@@ -2371,12 +2697,10 @@ function bumpVisit(){
 }
 function visitStats(){
   var total = 0, t = today(), td = 0;
-  var n = 0;
-  try { n = localStorage.length; } catch(e){ n = 0; }
+  var ks = storeKeys();
   var tk = "cy_visit_"+dkey(t.y,t.m,t.d);
-  for (var i=0;i<n;i++){
-    var k = null;
-    try { k = localStorage.key(i); } catch(e){ continue; }
+  for (var i=0;i<ks.length;i++){
+    var k = ks[i];
     if (!k || k.indexOf("cy_visit_") !== 0) continue;
     var v = parseInt(lsGet(k,"0"),10);
     if (!isFinite(v)) v = 0;
@@ -3090,11 +3414,9 @@ function showCal(){
 }
 function listOfMine(){
   var out = [];
-  var n = 0;
-  try { n = localStorage.length; } catch(e){ n = 0; }
-  for (var i=0;i<n;i++){
-    var k = null;
-    try { k = localStorage.key(i); } catch(e){ continue; }
+  var ks = storeKeys();
+  for (var i=0;i<ks.length;i++){
+    var k = ks[i];
     if (!k) continue;
     var mt = k.match(/^cy_diary_(p1|p2)_(\d{4})_(\d{2})_(\d{2})$/);
     if (!mt || mt[1] !== me) continue;
@@ -3554,6 +3876,7 @@ function hwPad(existing){
     st.drawing = false;
     st.last = null;
     try { cv.releasePointerCapture(ev.pointerId); } catch(e){}
+    if (st.onChange){ try { st.onChange(); } catch(e){} }
   }
   cv.addEventListener("pointerup", stop);
   cv.addEventListener("pointercancel", stop);
@@ -3564,6 +3887,7 @@ function hwPad(existing){
     st.strokes.pop();
     redraw();
     st.dirty = st.strokes.length > 0;
+    if (st.onChange){ try { st.onChange(); } catch(e){} }
   };
   st.clear = function(){
     st.strokes = [];
@@ -3572,6 +3896,7 @@ function hwPad(existing){
     st.dirty = false;
     clearAll();
     st.ph.hidden = false;
+    if (st.onChange){ try { st.onChange(); } catch(e){} }
   };
   st.hasInk = function(){ return st.dirty && (st.strokes.length > 0 || !!st.base); };
 
@@ -3628,6 +3953,16 @@ function hwPad(existing){
 }
 
 /* ================= editor ================= */
+/* 지금 열려 있는 편집기의 임시저장 함수 — 앱을 나가거나 다른 앱으로 갈 때
+   한 번 더 저장하려고 여기에 걸어 둬요. */
+var _curDraft = null;
+document.addEventListener("visibilitychange", function(){
+  if (document.hidden && _curDraft){ try { _curDraft(); } catch(e){} }
+});
+window.addEventListener("pagehide", function(){
+  if (_curDraft){ try { _curDraft(); } catch(e){} }
+});
+
 function openEditor(card, yy, m, d, existing){
   card.textContent = "";
   var head = el("div","yhead");
@@ -3635,8 +3970,28 @@ function openEditor(card, yy, m, d, existing){
   card.appendChild(head);
 
   var wrap = el("div","editor");
+
+  /* ---- 💾 임시저장: 이 날 쓰다 만 글이 있으면 먼저 불러와요 ---- */
+  var eDraft = draftKey(me, yy, m, d);
+  var dStored = draftOf(eDraft);
+  var dOn = !!(dStored && draftDiffers(dStored, existing));
+  var dT = dOn ? dStored.t : (existing ? existing.t : "");
+  var dMood = dOn ? dStored.mood : (existing && existing.mood ? existing.mood : "😊");
+  var dHw = dOn ? (dStored.hw || "") : ((existing && existing.hw) || "");
+  var dPhotos = dOn ? dStored.photos.slice(0, MAX_PHOTOS)
+                    : ((existing && existing.photos) ? existing.photos.slice(0, MAX_PHOTOS) : []);
+
+  var draftBar = el("div","draftbar");
+  var draftNote = el("span","draftnote", dOn ? "💾 임시저장 복구됨" : "💾 임시저장됨");
+  var draftX = el("button","draftdel","지우기");
+  draftX.type = "button";
+  draftBar.appendChild(draftNote);
+  draftBar.appendChild(draftX);
+  draftBar.hidden = !dOn;
+  wrap.appendChild(draftBar);
+
   var moods = el("div","moods");
-  var picked = existing && existing.mood ? existing.mood : "😊";
+  var picked = (MOODS.indexOf(dMood) >= 0) ? dMood : "😊";
   var moodBtns = [];
   MOODS.forEach(function(mo){
     var b = el("button", "mood-b" + (mo === picked ? " on" : ""), mo);
@@ -3644,13 +3999,14 @@ function openEditor(card, yy, m, d, existing){
       picked = mo;
       moodBtns.forEach(function(x){ x.classList.remove("on"); });
       b.classList.add("on");
+      schedDraft(true);
     });
     moodBtns.push(b);
     moods.appendChild(b);
   });
   wrap.appendChild(moods);
 
-  var mode = existing && existing.hw ? "draw" : "type";
+  var mode = (dOn && dStored.mode === "draw") ? "draw" : (dHw ? "draw" : "type");
   var seg = el("div","modeseg");
   var bType = el("button", "on", "⌨️ 키보드");
   var bDraw = el("button", null, "✏️ 내 손글씨");
@@ -3662,11 +4018,11 @@ function openEditor(card, yy, m, d, existing){
   ta.style.cssText = handCSS(me) + "background:transparent;";
   ta.maxLength = 2000;
   ta.placeholder = "오늘은 어떤 하루였나요?";
-  ta.value = existing ? existing.t : "";
+  ta.value = dT;
   wrap.appendChild(ta);
 
   var padBox = el("div","hwbox");
-  var pad = hwPad(existing && existing.hw ? existing.hw : null);
+  var pad = hwPad(dHw || null);
   padBox.appendChild(pad.node);
   padBox.appendChild(el("p","hint","손글씨는 그림처럼 저장돼서 5년 뒤에도, 친구에게도 그대로 보여요. 글씨 위에 그리기도 돼요."));
 
@@ -3735,12 +4091,12 @@ function openEditor(card, yy, m, d, existing){
     tools.hidden = mo !== "draw";
     tools2.hidden = mo !== "draw";
   }
-  bType.addEventListener("click", function(){ setMode("type"); });
-  bDraw.addEventListener("click", function(){ setMode("draw"); });
+  bType.addEventListener("click", function(){ setMode("type"); schedDraft(true); });
+  bDraw.addEventListener("click", function(){ setMode("draw"); schedDraft(true); });
   setMode(mode);
 
   /* ---- 📷 사진 (한 편에 3장) ---- */
-  var photos = (existing && existing.photos) ? existing.photos.slice(0, MAX_PHOTOS) : [];
+  var photos = dPhotos.slice(0, MAX_PHOTOS);
   var phWrap = el("div","phwrap");
   var phBar = el("div","photobar");
   var phBtn = el("button","photobtn","📷 사진");
@@ -3779,6 +4135,7 @@ function openEditor(card, yy, m, d, existing){
         ev.stopPropagation();
         photos.splice(i, 1);
         paintPhotos();
+        schedDraft(true);
       });
       cell.appendChild(rm);
       phGrid.appendChild(cell);
@@ -3809,6 +4166,7 @@ function openEditor(card, yy, m, d, existing){
     (function next(){
       if (!queue.length){
         paintPhotos();
+        schedDraft(true);
         if (bad) toast(bad + "장은 넣지 못했어요");
         return;
       }
@@ -3819,6 +4177,62 @@ function openEditor(card, yy, m, d, existing){
       });
     })();
   });
+
+  /* ---- 💾 임시저장 (자동 저장) ----
+     글자·손글씨·사진이 바뀌면 400ms 뒤에, 사진을 넣거나 뺄 때와 앱을 나갈 때는
+     바로 이 날짜의 임시저장을 남겨요. 저장을 누르면 임시저장은 지워져요. */
+  var dClosed = false, dTimer = null, dHwTouch = false, dLast = "";
+  function dHwNow(){
+    if (dHwTouch){ try { return pad.st.export() || ""; } catch(e){ return ""; } }
+    return dHw || "";
+  }
+  function saveDraft(){
+    dTimer = null;
+    if (dClosed) return;
+    var d = {
+      t: ta.value.replace(/\s+$/,"").slice(0, 2000),
+      mood: picked,
+      hw: dHwNow(),
+      photos: photos.slice(0, MAX_PHOTOS),
+      mode: mode,
+      at: Date.now()
+    };
+    var has = !!(d.t || d.hw || d.photos.length);
+    if (!has || !draftDiffers(d, existing)){
+      if (CY_STORE.has(eDraft)) CY_STORE.del(eDraft);
+      draftBar.hidden = true;
+      dLast = "";
+      return;
+    }
+    var s = JSON.stringify(d);
+    if (s === dLast){ draftBar.hidden = false; return; }
+    if (CY_STORE.set(eDraft, s)){
+      dLast = s;
+      draftNote.textContent = "💾 임시저장됨";
+      draftBar.hidden = false;
+    }
+  }
+  function schedDraft(now){
+    if (dClosed) return;
+    clearTimeout(dTimer);
+    dTimer = now ? null : setTimeout(saveDraft, 400);
+    if (now) saveDraft();
+  }
+  function stopDraft(){
+    dClosed = true;
+    clearTimeout(dTimer);
+    dTimer = null;
+    if (_curDraft === flushDraft) _curDraft = null;
+  }
+  function flushDraft(){ if (!dClosed) saveDraft(); }
+  pad.st.onChange = function(){ dHwTouch = true; schedDraft(true); };
+  draftX.addEventListener("click", function(){
+    if (CY_STORE.has(eDraft)) CY_STORE.del(eDraft);
+    dLast = "";
+    draftBar.hidden = true;
+    toast("임시저장을 지웠어요");
+  });
+  _curDraft = flushDraft;
 
   var row = el("div","edrow");
   var shareOn = existing ? isShared(me,yy,m,d) : false;
@@ -3834,6 +4248,7 @@ function openEditor(card, yy, m, d, existing){
   var cnt = el("span","cnt","0자");
   function updCnt(){ cnt.textContent = ta.value.length + "자"; }
   ta.addEventListener("input", updCnt);
+  ta.addEventListener("input", function(){ schedDraft(false); });
   updCnt();
   row.appendChild(cnt);
   wrap.appendChild(row);
@@ -3851,13 +4266,18 @@ function openEditor(card, yy, m, d, existing){
     var wasShared = isShared(me, yy, m, d);
     var ok = putEntry(me, yy, m, d, obj);
     setShared(me, yy, m, d, shareOn);
+    if (ok){ stopDraft(); if (CY_STORE.has(eDraft)) CY_STORE.del(eDraft); }
     if (ok && shareOn && !wasShared && typeof CY_PUSH !== "undefined"){ try { CY_PUSH.notifyShare(me); } catch(e){} }
     if (ok) toast("저장했어요");
     renderDay();
   });
   row2.appendChild(save);
   var cancel = el("button","btn-ghost","취소");
-  cancel.addEventListener("click", function(){ renderDay(); });
+  cancel.addEventListener("click", function(){
+    flushDraft();
+    stopDraft();
+    renderDay();
+  });
   row2.appendChild(cancel);
   if (existing){
     var del = el("button","btn-danger","삭제");
@@ -3868,6 +4288,8 @@ function openEditor(card, yy, m, d, existing){
       var yes = el("button","btn-danger","지우기");
       yes.addEventListener("click", function(){
         delEntry(me, yy, m, d);
+        stopDraft();
+        if (CY_STORE.has(eDraft)) CY_STORE.del(eDraft);
         toast("지웠어요");
         renderDay();
       });
@@ -5001,6 +5423,17 @@ function renderAll(){
   $("#whoName").textContent = me ? nameOf(me) : "누구세요?";
 }
 function boot(){
+  /* IndexedDB 를 다 읽고(처음이면 localStorage 에서 옮기고) 나서 화면을 그려요. */
+  if (typeof CY_STORE !== "undefined" && CY_STORE.ready){
+    CY_STORE.onError(function(name){
+      if (name === "QuotaExceededError") toast("저장 공간이 부족해요 · 사진을 줄여 주세요");
+    });
+    CY_STORE.ready(function(){ bootNow(); });
+    return;
+  }
+  bootNow();
+}
+function bootNow(){
   loadIdentity();
   $("#lights").innerHTML = lightsSVG();
   bumpVisit();
@@ -5024,6 +5457,13 @@ function boot(){
   }
   /* 알림: 서비스 워커를 등록하고, 이미 켜 둔 구독 정보를 최신으로 올려요. */
   if (typeof CY_PUSH !== "undefined"){ try { CY_PUSH.start(me); } catch(e){} }
+  /* 같은 기기의 다른 탭에서 쓴 내용도 이 탭에 나타나게
+     (localStorage 의 storage 이벤트 대신 CY_STORE 가 BroadcastChannel 로 알려 줘요) */
+  if (typeof CY_STORE !== "undefined" && CY_STORE.onChange){
+    CY_STORE.onChange(function(){
+      if (typeof syncRefresh === "function") _syncPend = true;   /* 웹 배포본: 저장한 뒤로 미룸 */
+    });
+  }
 }
 boot();
 

@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>이전 저장소 심기</title>
+<body><pre id="o">seeding…</pre>
+<script>
+(function(){
+  var out = document.getElementById("o");
+  function log(s){ out.textContent += "\n" + s; }
+
+  function photo(){
+    var c = document.createElement("canvas"); c.width = 1200; c.height = 900;
+    var g = c.getContext("2d");
+    var img = g.createImageData(1200, 900);
+    for (var i=0;i<img.data.length;i+=4){
+      var v = (Math.random()*255)|0;
+      img.data[i]=v; img.data[i+1]=(v*5)&255; img.data[i+2]=200-(v>>1); img.data[i+3]=255;
+    }
+    g.putImageData(img,0,0);
+    return c.toDataURL("image/jpeg", 0.7);
+  }
+
+  // 1) IndexedDB 비우기 (예전 버전에서 쓰던 localStorage 만 있는 상태로 만들기)
+  var del = indexedDB.deleteDatabase("cy_diary_store");
+  del.onsuccess = function(){ step2(); };
+  del.onerror = function(){ step2(); };
+  del.onblocked = function(){ log("delete blocked (5s 뒤 계속)"); setTimeout(step2, 5000); };
+
+  function step2(){
+    try {
+      localStorage.clear();
+      var ph = photo();
+      var rec = [];
+      // 사진이 붙은 일기 4편 + 글만 있는 일기 2편 — 예전 버전이 꽉 차 있던 상태
+      for (var d=3; d<=6; d++){
+        var key = "cy_diary_p1_2026_10_0" + d;
+        var o = {t: "예전 저장소에 있던 " + d + "일차 일기입니다. 사진 한 장과 글이 함께 들어 있어요.", mood: "😊", at: Date.now(), photos: [ph]};
+        localStorage.setItem(key, JSON.stringify(o));
+        rec.push(key + "=" + localStorage.getItem(key).length);
+      }
+      localStorage.setItem("cy_diary_p2_2026_10_05", JSON.stringify({t: "친구가 쓴 글", mood: "🥰", at: Date.now()}));
+      localStorage.setItem("cy_diary_p1_2026_10_09", JSON.stringify({t: "긴 글만 있는 날. 사진은 없어요.", mood: "😌", at: Date.now()}));
+      localStorage.setItem("cy_share_p1_2026_10_04", "1");
+      localStorage.setItem("cy_name_p1", "하운");
+      localStorage.setItem("cy_name_p2", "유진");
+      localStorage.setItem("cy_room_bg", "1");
+      localStorage.setItem("cy_visit_2026_10_20", "5");
+      localStorage.setItem("cy_look_p1", JSON.stringify({char:1, outfit:3, bottom:2, hairColor:1, shoeColor:1, hat:2, face:0, wear:1, hold:0, pet:1, fx:0}));
+      var bytes = 0, n = 0;
+      for (var i=0;i<localStorage.length;i++){ var k = localStorage.key(i); bytes += k.length + (localStorage.getItem(k)||"").length; n++; }
+      log("seeded n=" + n + " chars=" + bytes);
+      log(rec.join(" | "));
+      log("photoChars=" + ph.length);
+      log("LS-FULL-OK (예전 버전의 꽉 찬 상태)");
+      setTimeout(function(){ location.replace("mig.html?room=idbtest-1216&mig=run"); }, 300);
+    } catch(e){
+      log("SEED ERROR " + e);
+    }
+  }
+})();
+</script>

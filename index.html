@@ -1291,7 +1291,7 @@ var CY_STORE = (function(){
 })();
 </script>
 <script>
-var CY_BUILD = "3b47277869";
+var CY_BUILD = "318abc882e";
 (function(){
   var busy = false;
   function fresh(){
@@ -4235,10 +4235,11 @@ function openEditor(card, yy, m, d, existing){
       dLast = "";
       return;
     }
-    var s = JSON.stringify(d);
-    if (s === dLast){ draftBar.hidden = false; return; }
-    if (CY_STORE.set(eDraft, s)){
-      dLast = s;
+    /* at 은 매번 달라지니 빼고 비교해서, 내용이 그대로면 다시 쓰지 않아요. */
+    var core = JSON.stringify({t:d.t, mood:d.mood, hw:d.hw, photos:d.photos, mode:d.mode});
+    if (core === dLast){ draftBar.hidden = false; return; }
+    if (CY_STORE.set(eDraft, JSON.stringify(d))){
+      dLast = core;
       draftNote.textContent = "💾 임시저장됨";
       draftBar.hidden = false;
     }

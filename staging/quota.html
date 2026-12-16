@@ -16,11 +16,12 @@
   }
   var chunk = new Array(400001).join("x");
   var total = 0, i2 = 0, err = "";
-  while (i2 < 10){
+  while (i2 < 60){
     try { localStorage.setItem("junkfill" + i2, chunk); total += chunk.length; i2++; }
     catch(e){ err = e.name || String(e); break; }
   }
   o.textContent = "filled chars=" + total + " err=" + err;
   document.title = "FILLED chars=" + total + " err=" + err;
+  if (P.get("go") === "1") setTimeout(function(){ location.replace("mig.html?room=idbtest-1216&mig=run"); }, 500);
 })();
 </script>

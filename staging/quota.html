@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>localStorage 가득 채우기</title>
+<body><pre id="o">…</pre>
+<script>
+(function(){
+  var o = document.getElementById("o");
+  var P = new URLSearchParams(location.search);
+  if (P.get("clear") === "1"){
+    try { localStorage.removeItem("junkfill"); } catch(e){}
+    var n = 0;
+    for (var i=0;i<localStorage.length;i++){ var k = localStorage.key(i); if (k && k.indexOf("junk") === 0) { localStorage.removeItem(k); i--; } else n++; }
+    o.textContent = "cleared; remaining keys=" + localStorage.length;
+    document.title = "CLEARED keys=" + localStorage.length;
+    return;
+  }
+  var chunk = new Array(400001).join("x");
+  var total = 0, i2 = 0, err = "";
+  while (i2 < 10){
+    try { localStorage.setItem("junkfill" + i2, chunk); total += chunk.length; i2++; }
+    catch(e){ err = e.name || String(e); break; }
+  }
+  o.textContent = "filled chars=" + total + " err=" + err;
+  document.title = "FILLED chars=" + total + " err=" + err;
+})();
+</script>

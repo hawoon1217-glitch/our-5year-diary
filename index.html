@@ -704,6 +704,9 @@ h1,h2,h3,p{margin:0}
 .phview.n1{grid-template-columns:1fr}
 .phview.n2{grid-template-columns:1fr 1fr}
 .phview.n3{grid-template-columns:repeat(3,1fr)}
+.phview.n4{grid-template-columns:repeat(2,1fr)}
+.phview.n5{grid-template-columns:repeat(3,1fr)}
+.phview.n6{grid-template-columns:repeat(3,1fr)}
 .phview button{display:block;padding:3px;border:0;background:#fff;border-radius:6px;box-shadow:0 1px 3px rgba(120,85,50,.2);line-height:0;overflow:hidden}
 .phview img{width:100%;display:block;border-radius:4px;object-fit:cover;aspect-ratio:1/1;background:#fff;image-rendering:auto}
 .phview.n1 img{aspect-ratio:auto;max-height:320px;object-fit:contain}
@@ -1291,7 +1294,7 @@ var CY_STORE = (function(){
 })();
 </script>
 <script>
-var CY_BUILD = "15417d6c2c";
+var CY_BUILD = "1988fd7836";
 (function(){
   var busy = false;
   function fresh(){
@@ -2604,8 +2607,8 @@ function okImg(s){
   return typeof s === "string" && s.length > 40 && s.length < 900000
     && /^data:image\/(png|webp|jpeg);base64,[A-Za-z0-9+/=]+$/.test(s);
 }
-/* 📷 일기 사진 — 한 편에 3장, data:image/jpeg 로 저장 */
-var MAX_PHOTOS = 3;
+/* 📷 일기 사진 — 한 편에 6장, data:image/jpeg 로 저장 */
+var MAX_PHOTOS = 6;
 function okPhoto(s){
   return typeof s === "string" && s.length > 40 && s.length < 760000
     && /^data:image\/(png|webp|jpeg);base64,[A-Za-z0-9+/=]+$/.test(s);
@@ -4126,7 +4129,7 @@ function openEditor(card, yy, m, d, existing){
   bDraw.addEventListener("click", function(){ setMode("draw"); schedDraft(true); });
   setMode(mode);
 
-  /* ---- 📷 사진 (한 편에 3장) ---- */
+  /* ---- 📷 사진 (한 편에 6장) ---- */
   var photos = dPhotos.slice(0, MAX_PHOTOS);
   var phWrap = el("div","phwrap");
   var phBar = el("div","photobar");
@@ -4204,6 +4207,7 @@ function openEditor(card, yy, m, d, existing){
       compressPhoto(queue.shift(), function(url){
         if (url && photos.length < MAX_PHOTOS) photos.push(url);
         else bad++;
+        if (queue.length) phCnt.textContent = "사진 넣는 중… " + (fs.length - queue.length) + "/" + fs.length;
         next();
       });
     })();
